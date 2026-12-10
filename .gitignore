@@ -23,3 +23,9 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+CLAUDE.md
+.claude/
+AGENTS.md
+notes/
+.env
