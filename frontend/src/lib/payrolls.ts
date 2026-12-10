@@ -1,0 +1,44 @@
+// Which payroll the Payroll screen shows, and when funding needs a second look.
+// Pure functions, no browser state: lib/payday.ts feeds them.
+//
+// Anyone can create a pot that lists you as an approver. The app shows a pot
+// this browser created by default; any other pot is labelled, shows every
+// approver's address, and must be confirmed before you add money to it,
+// because its other approvers can move money out.
+import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+
+export const NOT_MINE_LABEL = "Someone added you as an approver";
+
+/**
+ * An approver's key as a preprod address with no stake part: the address
+ * cardano-cli builds from that key. A wallet with a stake key shows a longer
+ * address for the same key; the part that signs is the same.
+ */
+export const approverAddress = (keyHash: string): string => serializeAddressObj(pubKeyAddress(keyHash), 0);
+
+/** The signing key of an address, to compare approvers with the connected wallet. */
+export const keyOf = (address: string): string => deserializeAddress(address).pubKeyHash;
+
+/**
+ * Pots this browser created first, newest first (`createdIds` is in creation
+ * order), then pots someone else created, in the order they were found.
+ */
+export function orderPayrolls<T extends { id: string }>(pots: T[], createdIds: string[]): (T & { mine: boolean })[] {
+  const rank = new Map(createdIds.map((id, i) => [id, i]));
+  const mine = pots.filter((p) => rank.has(p.id)).sort((a, b) => rank.get(b.id)! - rank.get(a.id)!);
+  const others = pots.filter((p) => !rank.has(p.id));
+  return [...mine.map((p) => ({ ...p, mine: true })), ...others.map((p) => ({ ...p, mine: false }))];
+}
+
+/** The payroll shown when the screen opens: the newest one this browser created, never someone else's. */
+export function defaultPayrollId(list: { id: string; mine: boolean }[]): string | null {
+  return list.find((p) => p.mine)?.id ?? null;
+}
+
+/** Why funding must wait, or null. A payroll you didn't create needs your explicit OK. */
+export function fundBlocked(payroll: { mine: boolean } | null, confirmedNotMine: boolean): string | null {
+  if (!payroll) return "Set up your payroll first.";
+  if (!payroll.mine && !confirmedNotMine)
+    return "You didn't create this payroll. Check its approvers above: they can move money out of it. Tick the box to fund it anyway.";
+  return null;
+}

@@ -3,6 +3,7 @@ import { keyHashOf, owed, PaydayContract, payments, type Pot } from "payday-off-
 
 import { chainGet, provider } from "./chain";
 import { nameFor } from "./people";
+import { approverAddress, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { tokenByUnit, type Token } from "./tokens";
 
@@ -41,9 +42,14 @@ export type Payroll = {
   name: string;
   token: Token;
   balance: bigint;
+  /** Approvers' signing keys. */
   approvers: string[];
+  /** The same approvers as preprod addresses (no stake part), to show. */
+  approverAddresses: string[];
   approvalsNeeded: number;
   people: Person[];
+  /** Created in this browser. False: someone else created it and listed you as an approver. */
+  mine: boolean;
 };
 
 export type MyPay = {
@@ -111,16 +117,18 @@ const potNames = (): Record<string, string> => {
 };
 const rememberPotName = (id: string, name: string) => localStorage.setItem(POT_NAMES, JSON.stringify({ ...potNames(), [id]: name }));
 
-function toPayroll(p: Pot): Payroll {
+function toPayroll(p: Pot, mine: boolean): Payroll {
   const token = tokenByUnit(p.datum.unit.policy === "" ? "lovelace" : p.datum.unit.policy + p.datum.unit.name);
   const now = Date.now();
   return {
     id: p.id,
-    name: potNames()[p.id] ?? "Your payroll",
+    name: mine ? potNames()[p.id] ?? "Your payroll" : NOT_MINE_LABEL,
     token,
     balance: p.balance,
     approvers: p.datum.team.members,
+    approverAddresses: p.datum.team.members.map(approverAddress),
     approvalsNeeded: p.datum.team.threshold,
+    mine,
     people: p.datum.payees.map((x, index) => ({
       index,
       address: x.address,
@@ -179,8 +187,12 @@ export const payday = {
     return signSendConfirm(built);
   },
 
-  fund: async (w: BrowserWallet, payrollId: string, amount: bigint) =>
-    signSendConfirm(await contractFor(w).topUp(payrollId, amount)),
+  /** Add money. A payroll you didn't create is funded only with `confirmedNotMine`. */
+  fund: async (w: BrowserWallet, payroll: Payroll, amount: bigint, confirmedNotMine = false) => {
+    const blocked = fundBlocked(payroll, confirmedNotMine);
+    if (blocked) throw new Error(blocked);
+    return signSendConfirm(await contractFor(w).topUp(payroll.id, amount));
+  },
 
   stopPay: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
@@ -192,12 +204,16 @@ export const payday = {
     return signSendConfirm(await contractFor(w).removePayee(payrollId, index));
   },
 
-  myPayroll: async (w: BrowserWallet | null): Promise<Payroll | null> => {
+  /**
+   * Every payroll that lists this wallet as an approver: the ones this
+   * browser created first (newest first), then ones someone else created.
+   */
+  myPayrolls: async (w: BrowserWallet | null): Promise<Payroll[]> => {
     if (demoMode)
-      return { id: "demo", name: "Acme Studio payroll", token: EX, balance: $(8420), approvers: ["you", "sam"], approvalsNeeded: 2, people: EXAMPLE_PEOPLE };
-    if (!w || !record) return null;
-    const [pot] = await contractFor(w).potsForMember(await myKeyHash(w));
-    return pot ? toPayroll(pot) : null;
+      return [{ id: "demo", name: "Acme Studio payroll", token: EX, balance: $(8420), approvers: ["you", "sam"], approverAddresses: ["addr_test1example0you", "addr_test1example0sam"], approvalsNeeded: 2, people: EXAMPLE_PEOPLE, mine: true }];
+    if (!w || !record) return [];
+    const pots = await contractFor(w).potsForMember(await myKeyHash(w));
+    return orderPayrolls(pots, Object.keys(potNames())).map((p) => toPayroll(p, p.mine));
   },
 
   myPay: async (w: BrowserWallet | null): Promise<MyPay | null> => {
@@ -210,7 +226,7 @@ export const payday = {
     const q = await c.quote(mine.pot.id, mine.index);
     const p = mine.pot.datum.payees[mine.index];
     return {
-      token: toPayroll(mine.pot).token,
+      token: toPayroll(mine.pot, false).token,
       payrollName: potNames()[mine.pot.id] ?? "your team's payroll",
       earned: p.claimed + q.owed,
       paid: p.claimed,

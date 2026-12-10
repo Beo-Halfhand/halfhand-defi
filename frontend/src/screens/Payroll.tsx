@@ -5,6 +5,7 @@ import type { Connected } from "../App";
 import { isPreprodAddress } from "../lib/format";
 import { displayName, rememberName } from "../lib/people";
 import { payday, type Payroll, type Person } from "../lib/payday";
+import { defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { plainError } from "../lib/errors";
@@ -208,9 +209,12 @@ function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null;
 function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payroll: Payroll | null; token: Token; onChange: () => void }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  useEffect(() => setConfirmed(false), [payroll?.id]);
   const { busy, run, result } = useAction("Payroll funded.");
   const value = parseMoney(amount, token);
   const err = value ? null : "Enter an amount, like 1000.";
+  const blocked = payroll ? fundBlocked(payroll, confirmed) : null;
 
   // Rough runway: balance divided by what the payroll pays per week.
   let runway: string | null = null;
@@ -237,11 +241,11 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
         onSubmit={(e) => {
           e.preventDefault();
           setTouched(true);
-          if (err) return;
+          if (err || blocked) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
             if (!payroll) throw new Error("Set up your payroll first.");
-            const hash = await payday.fund(conn.wallet, payroll.id, value!);
+            const hash = await payday.fund(conn.wallet, payroll, value!, confirmed);
             onChange();
             return hash;
           });
@@ -256,41 +260,112 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
         </Field>
         <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : "Add funds"}</button>
       </form>
+      {payroll && !payroll.mine && (
+        <label className="confirm">
+          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{" "}
+          I didn't create this payroll. I know all {payroll.approverAddresses.length} approvers listed above and want to add my money to it.
+        </label>
+      )}
+      {touched && blocked && <Notice tone="warn">{blocked}</Notice>}
       {result}
     </section>
   );
 }
 
+/** Who approves changes: every approver's address, with "you" marked. */
+function Approvers({ payroll, conn }: { payroll: Payroll; conn: Connected | null }) {
+  let me: string | null = null;
+  try {
+    me = conn ? keyOf(conn.address) : null;
+  } catch {
+    me = null;
+  }
+  return (
+    <div className="approvers">
+      <p className="muted small">
+        {payroll.approvalsNeeded} of {payroll.approvers.length} approve changes, including moving money out. Approvers:
+      </p>
+      <ul className="small mono">
+        {payroll.approvers.map((k, i) => (
+          <li key={k}>
+            {payroll.approverAddresses[i]}
+            {k === me ? " (you)" : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Switch between payrolls; ones you didn't create are labelled. */
+function Switcher({ list, openId, onOpen }: { list: Payroll[]; openId: string | null; onOpen: (id: string) => void }) {
+  if (list.length <= 1 && list.every((p) => p.mine)) return null;
+  return (
+    <section className="card">
+      <h2>Your payrolls</h2>
+      <ul className="people">
+        {list.map((p) => (
+          <li key={p.id}>
+            <div className="person-main">
+              <strong>{p.mine ? p.name : NOT_MINE_LABEL}</strong>
+              <span className="muted small">{p.approvalsNeeded} of {p.approvers.length} approve · {money(p.balance, p.token)}</span>
+            </div>
+            <div className="person-actions">
+              {p.id === openId ? (
+                <span className="muted small">Showing</span>
+              ) : (
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => onOpen(p.id)}>Open</button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default function PayrollScreen({ conn }: { conn: Connected | null }) {
-  const [payroll, setPayroll] = useState<Payroll | null>(null);
+  const [list, setList] = useState<Payroll[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [token, setToken] = useState<Token>(TOKENS[0]);
+  const payroll = list.find((p) => p.id === openId) ?? null;
 
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const reload = () => {
     setLoadErr(null);
     payday
-      .myPayroll(conn?.wallet ?? null)
-      .then((p) => {
-        setPayroll(p);
-        if (p) setToken(p.token);
+      .myPayrolls(conn?.wallet ?? null)
+      .then((l) => {
+        setList(l);
+        // Keep what's open; else the newest payroll this browser created. Never someone else's by default.
+        setOpenId((prev) => (prev && l.some((p) => p.id === prev) ? prev : defaultPayrollId(l)));
       })
       .catch((e) => setLoadErr(plainError(e)));
   };
   useEffect(reload, [conn]);
+  useEffect(() => {
+    if (payroll) setToken(payroll.token);
+  }, [payroll?.id]);
 
   return (
     <div className="stack">
       {loadErr && <Notice tone="error">{loadErr}</Notice>}
-      {payroll ? (
+      <Switcher list={list} openId={openId} onOpen={setOpenId} />
+      {!list.some((p) => p.mine) && <SetUp conn={conn} token={token} setToken={setToken} onCreated={reload} />}
+      {payroll && (
         <section className="card">
           <div className="card-head">
             <h2>{payroll.name}</h2>
             <span className="muted small">{payroll.approvalsNeeded} of {payroll.approvers.length} approve changes</span>
           </div>
+          {!payroll.mine && (
+            <Notice tone="warn">
+              {NOT_MINE_LABEL}. You didn't create this payroll in this browser. Its approvers below can move money out of it, so only add funds if you know every one of them.
+            </Notice>
+          )}
+          <Approvers payroll={payroll} conn={conn} />
           <People payroll={payroll} conn={conn} onChange={reload} />
         </section>
-      ) : (
-        <SetUp conn={conn} token={token} setToken={setToken} onCreated={reload} />
       )}
       <AddPerson conn={conn} token={token} payroll={payroll} onChange={reload} />
       <Fund conn={conn} payroll={payroll} token={token} onChange={reload} />

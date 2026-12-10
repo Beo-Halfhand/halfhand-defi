@@ -145,3 +145,7 @@ input:focus, textarea:focus, .btn:focus-visible, .tab:focus-visible { outline: 2
   .btn-primary { align-self: stretch; }
   .tagline { display: none; }
 }
+
+.approvers ul { margin: 0.25rem 0 0.75rem; padding-left: 1.1rem; }
+.approvers li { overflow-wrap: anywhere; }
+.confirm { display: block; margin-top: 0.75rem; font-size: 0.9rem; }
