@@ -41,17 +41,16 @@ to Payday's fee address is rejected on chain. The fee can never go above 5%,
 because that cap is written into the contract, and any change to the rate
 takes effect only after at least a day's notice to teams.
 
-Who pays first:
-
-- **Treasury-funded teams and DAOs** paying contributors. They already hold
-  funds on chain and need a payroll their members can check.
-- **Then any business paying contractors in stablecoins**, who wants pay to
-  go out on schedule without a person sending each payment by hand.
+The first customers are teams and DAOs that pay contributors from a
+treasury. They already hold their funds on chain and want a payroll their
+members can check. After them comes any business that pays contractors in
+stablecoins and wants pay to go out on schedule without someone sending each
+payment by hand.
 
 ## Run it
 
 You need [just](https://just.systems), [Aiken](https://aiken-lang.org)
-v1.1.x, Node.js 20 or later, and, for the end-to-end tests,
+v1.1.x, Node.js 20 or later, and, for the devnet tests,
 [Yaci DevKit](https://devkit.yaci.xyz) (`npm install -g @bloxbean/yaci-devkit`).
 
 ```bash
@@ -61,8 +60,8 @@ just frontend   # the web app on http://localhost:5173 (preprod; needs a provide
 ```
 
 `just test` runs the whole flow on a throwaway Yaci devnet: deploy the fee
-settings, open a pot, top it up, pay someone with the fee taken, refuse an
-over-claim, and withdraw only what nobody is owed. If a devnet is already
+settings, open a pot, top it up, pay someone with the fee taken, refuse a
+claim for more than was earned, and withdraw only what nobody is owed. If a devnet is already
 running, it uses that one and leaves it running. Without Yaci DevKit
 installed, the devnet part is skipped and the rest still runs.
 
@@ -141,15 +140,15 @@ reserves, seniority, the fee rule) is new; the pieces below are reused.
   from IOG, through its Aiken package
   [`input-output-hk/contracts-library-aiken`](https://github.com/input-output-hk/contracts-library-aiken)
   v0.2.0 (Apache-2.0):
-  - **Settings**: the fee settings contract is the library's settings
+  - Settings: the fee settings contract is the library's settings
     validator (`settings/reference`), with Payday's fee cap, minimum notice
     and no-close rule on top. Pots read the fee with
     `settings/utils.get_settings_datum`.
-  - **Smart wallet**: `WalletConfig` and `checks.members_signed` give the
+  - Smart wallet: `WalletConfig` and `checks.members_signed` give the
     N-of-M team approvals.
-  - **Authorization**: `authorization.is_authorized` decides who may claim a
+  - Authorization: `authorization.is_authorized` decides who may claim a
     payee's pay (a key signature, or a script).
-  - **Linear vesting**: its time and continuation conventions shaped the pot
+  - Linear vesting: its time and continuation conventions shaped the pot
     (see [`spec/payday.md`](spec/payday.md) §8).
 - [cardano-init](https://github.com/input-output-hk/cardano-init): the
   project scaffold (Aiken, MeshJS and Yaci DevKit wired together), its

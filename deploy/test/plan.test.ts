@@ -2,9 +2,10 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+import { deserializeAddress, pubKeyAddress, serializeAddressObj, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
+import { feeSettings, MAX_FEE_DELAY_MS, parseArgs, readSigningKey } from "../src/args.js";
 import { planLaunch } from "../src/launch.js";
 import {
   ADA,
@@ -12,10 +13,12 @@ import {
   earned,
   loadBlueprint,
   MIN_FEE_DELAY_MS,
+  potDatumData,
   potTokenName,
   protocolFee,
   reserve,
   SETTINGS_TOKEN_NAME_HEX,
+  settingsDatum,
 } from "../src/payday.js";
 import { readmeTable, updateReadme, type Deployment } from "../src/record.js";
 
@@ -52,6 +55,68 @@ describe("payroll maths matches rules.ak", () => {
   });
 });
 
+describe("datums match the Aiken types byte for byte", () => {
+  // Decoded by hand: Constr 0 = d879, Constr 1 (None) = d87a, fields in the
+  // order of on-chain/lib/payroll/types.ak and the library SettingsDatum.
+  it("SettingsDatum { current: FeeConfig { 50, key address }, next: None, next_apply: None }", () => {
+    expect(serializeData(settingsDatum({ feeBps: 50, feeAddress: address }), "JSON")).toBe(
+      "d8799fd8799f1832d8799fd8799f581c" + "11".repeat(28) + "ffd87a80ffffd87a80d87a80ff",
+    );
+  });
+  it("PotDatum { team 1-of-1, unit ADA, one payee }", () => {
+    const d = potDatumData({
+      team: { members: ["22".repeat(28)], threshold: 1 },
+      unit: ADA,
+      payees: [{ address, amount: 100n, start: 1000, period: 100, claimed: 0n }],
+    });
+    expect(serializeData(d, "JSON")).toBe(
+      "d8799fd8799f9f581c" + "22".repeat(28) + "ff01ffd8799f4040ff9fd8799fd8799fd8799f581c" +
+        "11".repeat(28) + "ffd87a80ff18641903e8186400d87a80ffffff",
+    );
+  });
+});
+
+describe("command line and .env checks", () => {
+  it("never lets a dry run become a real send", () => {
+    expect(parseArgs([]).mode).toBe("dry-run");
+    expect(parseArgs(["--submit"]).mode).toBe("submit");
+    expect(() => parseArgs(["--dry-run", "--submit"])).toThrow(/can't be used together/);
+    expect(() => parseArgs(["--submit", "--dry-run"])).toThrow(/can't be used together/);
+    expect(() => parseArgs(["--dry-run", "--again"])).toThrow();
+    expect(() => parseArgs(["--submit", "--address", address])).toThrow();
+    expect(() => parseArgs(["--network", "mainnet"])).toThrow(/preprod or devnet/);
+    expect(() => parseArgs(["--force"])).toThrow(/Unknown option/);
+  });
+  it("checks the fee settings", () => {
+    expect(feeSettings(address, {})).toEqual({ fee: { feeBps: 50, feeAddress: address }, applyDelayMs: MIN_FEE_DELAY_MS });
+    expect(() => feeSettings(address, { PAYDAY_FEE_BPS: "501" })).toThrow(/0 to 500/);
+    expect(() => feeSettings(address, { PAYDAY_FEE_BPS: "0.5" })).toThrow(/whole number/);
+    expect(() => feeSettings(address, { PAYDAY_FEE_DELAY_MS: "abc" })).toThrow(/PAYDAY_FEE_DELAY_MS/);
+    expect(() => feeSettings(address, { PAYDAY_FEE_DELAY_MS: String(MIN_FEE_DELAY_MS - 1) })).toThrow(/PAYDAY_FEE_DELAY_MS/);
+    expect(() => feeSettings(address, { PAYDAY_FEE_DELAY_MS: String(MAX_FEE_DELAY_MS + 1) })).toThrow(/30 days/);
+    const mainnet = serializeAddressObj(pubKeyAddress(keyHash), 1);
+    expect(() => feeSettings(address, { PAYDAY_FEE_ADDRESS: mainnet })).toThrow(/testnet address/);
+  });
+  it("reads only a normal cardano-cli payment key, and never echoes it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "payday-key-"));
+    const good = join(dir, "payment.skey");
+    const secret = "5820" + "ab".repeat(32);
+    writeFileSync(good, JSON.stringify({ type: "PaymentSigningKeyShelley_ed25519", cborHex: secret }));
+    expect(readSigningKey(good)).toBe(secret);
+    expect(() => readSigningKey(join(dir, "missing.skey"))).toThrow(/does not point at a file/);
+    const bad = join(dir, "bad.skey");
+    writeFileSync(bad, "5820" + "cd".repeat(32));
+    let message = "";
+    try {
+      readSigningKey(bad);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/not a cardano-cli signing key file/);
+    expect(message).not.toContain("cdcd");
+  });
+});
+
 describe.skipIf(!blueprint)("scripts derived from the blueprint", () => {
   it("ties the pot script to the settings policy", () => {
     const s = deriveScripts(blueprint!, params);
@@ -79,6 +144,7 @@ describe.skipIf(!blueprint)("scripts derived from the blueprint", () => {
 describe("README deployment table", () => {
   const d: Deployment = {
     network: "preprod",
+    status: "confirmed",
     deployedAt: "2026-12-10T00:00:00.000Z",
     launchTx: "cd".repeat(32),
     settings: { policyId: "aa".repeat(28), tokenNameHex: SETTINGS_TOKEN_NAME_HEX, address: "addr_test1settings", utxo: `${"cd".repeat(32)}#0` },
@@ -99,6 +165,18 @@ describe("README deployment table", () => {
     // Running it twice gives the same file.
     updateReadme(d, path);
     expect(readFileSync(path, "utf-8")).toBe(text);
+  });
+  it("leaves a README with duplicate or reversed markers alone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "payday-readme-"));
+    for (const body of [
+      `${readmeTable(null)}\n${readmeTable(null)}\n`,
+      "<!-- payday-preprod:end -->\nx\n<!-- payday-preprod:start -->\n",
+    ]) {
+      const path = join(dir, "README.md");
+      writeFileSync(path, body);
+      expect(updateReadme(d, path)).toBe(false);
+      expect(readFileSync(path, "utf-8")).toBe(body);
+    }
   });
   it("leaves a README without markers alone", () => {
     const dir = mkdtempSync(join(tmpdir(), "payday-readme-"));

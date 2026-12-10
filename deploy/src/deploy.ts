@@ -12,7 +12,6 @@
 //   PAYDAY_FEE_BPS         protocol fee in basis points, 0 to 500 (default 50 = 0.5%)
 //   PAYDAY_FEE_ADDRESS     where fees go (default: the deployer's address)
 //   PAYDAY_FEE_DELAY_MS    notice before a fee change applies (default and minimum: 1 day)
-import { existsSync, readFileSync } from "node:fs";
 import { relative } from "node:path";
 
 import { keySigner, MeshWallet, serializeAddressObj, pubKeyAddress } from "@meshsdk/core";
@@ -35,54 +34,21 @@ import {
   projectRoot,
   SETTINGS_TOKEN_NAME_HEX,
 } from "./payday.js";
-import { deploymentPath, readmeTable, toDeployment, updateReadme, writeDeployment } from "./record.js";
+import { feeSettings, parseArgs, readSigningKey } from "./args.js";
+import {
+  archiveDeployment,
+  type Deployment,
+  deploymentPath,
+  readDeployment,
+  readmeTable,
+  toDeployment,
+  updateReadme,
+  writeDeployment,
+} from "./record.js";
 
 const ada = (lovelace: bigint) => `${(Number(lovelace) / 1e6).toFixed(6)} ADA`;
 const rel = (p: string) => relative(projectRoot, p);
 const env = (name: string) => (process.env[name] ?? "").trim();
-
-type Args = { target: Target; mode: "dry-run" | "submit"; address?: string; again: boolean };
-
-function parseArgs(argv: string[]): Args {
-  const args: Args = { target: "preprod", mode: "dry-run", again: false };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--network") args.target = argv[++i] as Target;
-    else if (a === "--dry-run") args.mode = "dry-run";
-    else if (a === "--submit") args.mode = "submit";
-    else if (a === "--address") args.address = argv[++i];
-    else if (a === "--again") args.again = true;
-    else throw new Error(`Unknown option ${a}`);
-  }
-  if (args.target !== "preprod" && args.target !== "devnet") {
-    throw new Error("--network must be preprod or devnet");
-  }
-  return args;
-}
-
-function feeSettings(deployerAddress: string) {
-  const bps = env("PAYDAY_FEE_BPS") === "" ? 50 : Number(env("PAYDAY_FEE_BPS"));
-  const delay = env("PAYDAY_FEE_DELAY_MS") === "" ? MIN_FEE_DELAY_MS : Number(env("PAYDAY_FEE_DELAY_MS"));
-  return {
-    fee: { feeBps: bps, feeAddress: env("PAYDAY_FEE_ADDRESS") || deployerAddress },
-    applyDelayMs: delay,
-  };
-}
-
-/** Read the signing key file. Only its `cborHex` is used; nothing of it is printed. */
-function readSigningKey(path: string): string {
-  if (!existsSync(path)) throw new Error("PAYDAY_DEPLOY_SKEY does not point at a file.");
-  let cborHex: unknown;
-  try {
-    cborHex = JSON.parse(readFileSync(path, "utf-8")).cborHex;
-  } catch {
-    throw new Error("PAYDAY_DEPLOY_SKEY is not a cardano-cli signing key file (JSON with cborHex).");
-  }
-  if (typeof cborHex !== "string" || !/^5820[0-9a-fA-F]{64}$/.test(cborHex)) {
-    throw new Error("PAYDAY_DEPLOY_SKEY must be a normal payment signing key (cborHex 5820…).");
-  }
-  return cborHex;
-}
 
 function describe(plan: LaunchPlan, target: Target) {
   const s = plan.scripts;
@@ -174,12 +140,28 @@ async function main() {
   }
 
   // ------------------------------------------------------------ submit
-  const outPath = deploymentPath(args.target);
-  if (args.target === "preprod" && existsSync(outPath) && !args.again) {
-    throw new Error(`${rel(outPath)} already exists: Payday is already deployed. Pass --again to deploy a second copy.`);
-  }
   const provider = createProvider(args.target);
   if (args.target === "preprod") await assertPreprod(provider);
+
+  const outPath = deploymentPath(args.target);
+  const previous = readDeployment(args.target);
+  if (previous && previous.status === "pending") {
+    // An earlier run sent the launch but didn't see it land. Finish that one;
+    // never send a second launch while the first may still be on its way.
+    const outs = await provider.fetchUTxOs(previous.launchTx).catch(() => []);
+    if (outs.length === 0) {
+      throw new Error(
+        `${rel(outPath)} records launch ${previous.launchTx} as sent but not yet seen on chain. ` +
+          "Check it on the explorer and run this again later. Nothing was sent now. " +
+          `If it never shows up, that send failed: delete ${rel(outPath)} and run again.`,
+      );
+    }
+    confirm(previous, args.target);
+    return;
+  }
+  if (previous && args.target === "preprod" && !args.again) {
+    throw new Error(`${rel(outPath)} already exists: Payday is already deployed. Pass --again to deploy a second copy.`);
+  }
 
   const skeyPath = env("PAYDAY_DEPLOY_SKEY");
   if (!skeyPath) throw new Error("Set PAYDAY_DEPLOY_SKEY in .env to the path of the deployer's payment signing key.");
@@ -203,18 +185,34 @@ async function main() {
     applyDelayMs,
   });
   describe(launch, args.target);
+  if (previous) console.log(`\nThe earlier deployment record is kept as ${rel(archiveDeployment(previous))}.`);
   console.log(`\nTransaction fee: ${ada(launch.built.fee)}. Signing and sending ${launch.built.txHash} ...`);
   await launch.built.sign({ signers: keySigner(cborHex) });
+  // Record before sending: if the wait below fails, a rerun finds this
+  // record and checks the chain instead of launching a second copy.
+  const pending = toDeployment(args.target, launch);
+  writeDeployment(pending);
   await launch.built.submit();
-  console.log("Sent. Waiting for it to land in a block ...");
-  await waitForTx(launch.built, provider);
+  console.log(`Sent; recorded as pending in ${rel(outPath)}. Waiting for it to land in a block ...`);
+  try {
+    await waitForTx(launch.built, provider, 600_000);
+  } catch {
+    throw new Error(
+      `Sent ${launch.built.txHash}, but it hasn't been seen in a block yet. ` +
+        "Run the same command again in a few minutes: it checks the chain and finishes the record. It won't send again.",
+    );
+  }
+  confirm(pending, args.target);
+  console.log(`\nSettings NFT unit: ${launch.scripts.settingsPolicyId}${SETTINGS_TOKEN_NAME_HEX}`);
+}
 
-  const deployment = toDeployment(args.target, launch);
-  console.log(`Recorded ${rel(writeDeployment(deployment))}.`);
-  if (args.target === "preprod") {
-    console.log(updateReadme(deployment) ? "README.md table updated." : "README.md has no deployment table markers; table not written.");
-    console.log(`\nSettings NFT unit: ${launch.scripts.settingsPolicyId}${SETTINGS_TOKEN_NAME_HEX}`);
-    console.log(`Explorer: https://preprod.cardanoscan.io/transaction/${launch.built.txHash}`);
+/** Mark a launch seen on chain, and fill in the README table for preprod. */
+function confirm(d: Deployment, target: Target) {
+  const done: Deployment = { ...d, status: "confirmed" };
+  console.log(`Launch ${d.launchTx} is on chain. Recorded ${rel(writeDeployment(done))}.`);
+  if (target === "preprod") {
+    console.log(updateReadme(done) ? "README.md table updated." : "README.md has no deployment table markers; table not written.");
+    console.log(`Explorer: https://preprod.cardanoscan.io/transaction/${d.launchTx}`);
   }
 }
 

@@ -114,12 +114,46 @@ trap 'teardown 143' TERM
 # A devnet already running (someone's `just dev`) is used as it is, never
 # restarted: the `yaci-devkit` wrapper kills any running yaci-cli when it
 # starts, which would pull a persistent devnet out from under its owner.
-if node -e "
+devnet_healthy() {
+  node -e "
 Promise.all([
   fetch('${API_URL}blocks/latest', { signal: AbortSignal.timeout(3000) }),
   fetch('http://localhost:10000/local-cluster/api/admin/devnet/tip', { signal: AbortSignal.timeout(3000) }),
 ]).then((rs) => process.exit(rs.every((r) => r.ok) ? 0 : 1), () => process.exit(1));
-"; then
+"
+}
+# Any sign of a devnet: a live yaci-cli in the wrapper's PID file, or anything
+# listening on the indexer (8080) or admin (10000) port.
+devnet_present() {
+  if [ -f "$YACI_PIDFILE" ] && ps -p "$(cat "$YACI_PIDFILE")" -o comm= 2>/dev/null | grep -q yaci-cli; then
+    return 0
+  fi
+  node -e "
+const net = require('net');
+const open = (port) => new Promise((ok) => {
+  const s = net.connect({ port, host: '127.0.0.1' });
+  s.setTimeout(2000);
+  s.on('connect', () => { s.destroy(); ok(true); });
+  s.on('error', () => ok(false));
+  s.on('timeout', () => { s.destroy(); ok(false); });
+});
+Promise.all([open(8080), open(10000)]).then((r) => process.exit(r.some(Boolean) ? 0 : 1));
+"
+}
+if devnet_present; then
+  # Give a devnet that is starting or busy up to 90s to answer.
+  waited=0
+  until devnet_healthy; do
+    if [ "$waited" -ge 90 ]; then
+      REUSED=1 # nothing of ours to tear down
+      echo "✗ A devnet seems to be running (yaci-cli, or ports 8080/10000 in use) but isn't answering."
+      echo "  Not starting another one: that would kill it. Stop it with 'just -f devnet/Justfile clean'"
+      echo "  if it is yours, or wait for it to come up, then run the tests again."
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
   REUSED=1
   echo "Using the devnet that is already running (it is left running afterwards)."
 else

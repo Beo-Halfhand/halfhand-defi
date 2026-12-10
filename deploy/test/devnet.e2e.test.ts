@@ -36,6 +36,7 @@ import {
   potTokenName,
   protocolFee,
   reserveTotal,
+  settingsDatum,
 } from "../src/payday.js";
 
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
@@ -46,7 +47,10 @@ const json = (content: object) => ({ type: "JSON" as const, content });
 const rejectedByScript = { code: "EVALUATION_FAILED" };
 const lovelace = (u: UTxO) => BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? 0);
 
-describe.skipIf(!indexerUrl || !blueprint)("Payday on a Yaci devnet", () => {
+// A devnet with no blueprint is a broken setup, not a reason to skip.
+if (indexerUrl && !blueprint) throw new Error("INDEXER_URL is set but there is no blueprint: run `just build` first.");
+
+describe.skipIf(!indexerUrl)("Payday on a Yaci devnet", () => {
   let provider: ChainProvider;
   let network: NetworkInput;
   let team: MeshWallet;
@@ -120,7 +124,11 @@ describe.skipIf(!indexerUrl || !blueprint)("Payday on a Yaci devnet", () => {
 
     const settings = await provider.fetchAddressUTxOs(launch.scripts.settingsAddress, launch.scripts.settingsUnit);
     expect(settings).toHaveLength(1);
-    expect(settings[0].output.plutusData).toBeTruthy();
+    expect(settings[0].output.plutusData).toBe(
+      serializeData(settingsDatum({ feeBps: FEE_BPS, feeAddress: teamAddress }), "JSON"),
+    );
+    // The settings UTxO holds only ADA and the NFT, as get_settings_datum requires.
+    expect(settings[0].output.amount.map((a) => a.unit).sort()).toEqual([launch.scripts.settingsUnit, "lovelace"].sort());
     settingsUtxo = settings[0];
     const refs = await provider.fetchAddressUTxOs(launch.scripts.referenceAddress);
     const ref = refs.find((u) => u.input.txHash === launch.built.txHash);

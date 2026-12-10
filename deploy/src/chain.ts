@@ -100,12 +100,12 @@ export async function tipTimeMs(provider: ChainProvider): Promise<number> {
  * transaction's outputs instead.
  */
 export async function waitForTx(
-  built: { txHash: string; awaitInclusion: () => Promise<unknown> },
+  built: { txHash: string; awaitInclusion: (o?: { timeoutMs?: number }) => Promise<unknown> },
   provider: ChainProvider,
   timeoutMs = 180_000,
 ): Promise<void> {
   if (!(provider instanceof YaciProvider)) {
-    await built.awaitInclusion();
+    await built.awaitInclusion({ timeoutMs });
     return;
   }
   const deadline = Date.now() + timeoutMs;

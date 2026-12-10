@@ -1,0 +1,72 @@
+// Command line and .env inputs of the deploy, checked before anything is
+// built. Kept apart from deploy.ts so they can be unit-tested.
+import { existsSync, readFileSync } from "node:fs";
+
+import type { Target } from "./chain.js";
+import { MAX_FEE_BPS, MIN_FEE_DELAY_MS } from "./payday.js";
+
+/** Longest notice a fee change can be given. It is a permanent script parameter. */
+export const MAX_FEE_DELAY_MS = 30 * MIN_FEE_DELAY_MS;
+
+export type Args = { target: Target; mode: "dry-run" | "submit"; address?: string; again: boolean };
+
+export function parseArgs(argv: string[]): Args {
+  let dryRun = false;
+  let submit = false;
+  const args: Args = { target: "preprod", mode: "dry-run", again: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--network") args.target = argv[++i] as Target;
+    else if (a === "--dry-run") dryRun = true;
+    else if (a === "--submit") submit = true;
+    else if (a === "--address") args.address = argv[++i];
+    else if (a === "--again") args.again = true;
+    else throw new Error(`Unknown option ${a}`);
+  }
+  // A dry run must never turn into a real send, whatever is added after it.
+  if (dryRun && submit) throw new Error("--dry-run and --submit can't be used together.");
+  if (submit && args.address) throw new Error("--address is for dry runs; a real run uses the key's address.");
+  if (dryRun && args.again) throw new Error("--again is for a real run.");
+  args.mode = submit ? "submit" : "dry-run";
+  if (args.target !== "preprod" && args.target !== "devnet") {
+    throw new Error("--network must be preprod or devnet");
+  }
+  return args;
+}
+
+type Env = Record<string, string | undefined>;
+const read = (env: Env, name: string) => (env[name] ?? "").trim();
+
+/** Fee settings from .env, refused unless they are sane for a testnet launch. */
+export function feeSettings(deployerAddress: string, env: Env = process.env) {
+  const bpsText = read(env, "PAYDAY_FEE_BPS");
+  const delayText = read(env, "PAYDAY_FEE_DELAY_MS");
+  const bps = bpsText === "" ? 50 : Number(bpsText);
+  const delay = delayText === "" ? MIN_FEE_DELAY_MS : Number(delayText);
+  const feeAddress = read(env, "PAYDAY_FEE_ADDRESS") || deployerAddress;
+  if (!Number.isSafeInteger(bps) || bps < 0 || bps > MAX_FEE_BPS) {
+    throw new Error(`PAYDAY_FEE_BPS must be a whole number from 0 to ${MAX_FEE_BPS}.`);
+  }
+  if (!Number.isSafeInteger(delay) || delay < MIN_FEE_DELAY_MS || delay > MAX_FEE_DELAY_MS) {
+    throw new Error(`PAYDAY_FEE_DELAY_MS must be a whole number of ms from one day (${MIN_FEE_DELAY_MS}) to 30 days.`);
+  }
+  if (!feeAddress.startsWith("addr_test1")) {
+    throw new Error("The fee address must be a testnet address (addr_test1…).");
+  }
+  return { fee: { feeBps: bps, feeAddress }, applyDelayMs: delay };
+}
+
+/** Read the signing key file. Only its `cborHex` is used; nothing of it is printed. */
+export function readSigningKey(path: string): string {
+  if (!existsSync(path)) throw new Error("PAYDAY_DEPLOY_SKEY does not point at a file.");
+  let cborHex: unknown;
+  try {
+    cborHex = JSON.parse(readFileSync(path, "utf-8")).cborHex;
+  } catch {
+    throw new Error("PAYDAY_DEPLOY_SKEY is not a cardano-cli signing key file (JSON with cborHex).");
+  }
+  if (typeof cborHex !== "string" || !/^5820[0-9a-fA-F]{64}$/.test(cborHex)) {
+    throw new Error("PAYDAY_DEPLOY_SKEY must be a normal payment signing key (cborHex 5820…).");
+  }
+  return cborHex;
+}
