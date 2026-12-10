@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import type { Connected } from "../App";
 import { isPreprodAddress } from "../lib/format";
 import { displayName, rememberName } from "../lib/people";
-import { payday, type Payroll, type Person } from "../lib/payday";
+import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
 import { ADDED_LATER_NOTE, earliestStart, earnedSoFar, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
+import { faucetStatus, getTestDollars } from "../lib/faucet";
 import { defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { plainError } from "../lib/errors";
-import { Choice, Details, Field, Notice, useAction } from "../ui";
+import { Choice, Details, Field, Notice, useAction, VerifyLink } from "../ui";
 
 const needWallet = "Connect your wallet first.";
 
@@ -450,6 +451,53 @@ function Switcher({ list, openId, onOpen }: { list: Payroll[]; openId: string | 
   );
 }
 
+/** The preprod demo's "Get 1,000 test dollars", shown only when this server's faucet is on. */
+function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => void }) {
+  const [dollars, setDollars] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tx, setTx] = useState<string | null>(null);
+  useEffect(() => {
+    if (!demoMode) faucetStatus().then((s) => setDollars(s.enabled ? s.dollars : 0));
+  }, []);
+  if (!dollars || !conn) return null;
+  const label = `Get ${dollars.toLocaleString("en-US")} test dollars`;
+  return (
+    <section className="card">
+      <h2>Test dollars</h2>
+      <p className="muted">
+        This demo runs on Cardano's test network and pays in pdUSD, a test dollar with no value. Get {dollars.toLocaleString("en-US")} for this wallet to fund a payroll, once a day.
+      </p>
+      <button
+        type="button"
+        className="btn btn-ghost"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          setTx(null);
+          try {
+            setTx(await getTestDollars(conn.address));
+            onGot();
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "Sending… (about a minute)" : label}
+      </button>
+      {error && <Notice tone="error">{error}</Notice>}
+      {tx && (
+        <Notice tone="ok">
+          Sent {dollars.toLocaleString("en-US")} test dollars to this wallet. Your wallet may take a minute to show them. <VerifyLink txHash={tx} label="Verify on chain" />
+        </Notice>
+      )}
+    </section>
+  );
+}
+
 export default function PayrollScreen({ conn }: { conn: Connected | null }) {
   const [list, setList] = useState<Payroll[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -495,6 +543,7 @@ export default function PayrollScreen({ conn }: { conn: Connected | null }) {
       )}
       <AddPerson conn={conn} token={token} payroll={payroll} onChange={reload} />
       <Fund conn={conn} payroll={payroll} token={token} onChange={reload} />
+      <TestDollars conn={conn} onGot={reload} />
     </div>
   );
 }

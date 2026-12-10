@@ -42,3 +42,6 @@ devnet/.yaci-devnet.log
 devnet/yaci-cli.history
 on-chain/plutus.json
 blueprint/plutus.json
+
+# The test-dollar faucet's record of who got test dollars today (frontend server).
+.faucet/

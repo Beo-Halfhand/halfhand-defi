@@ -94,6 +94,8 @@ reads the same file.
 | `CARDANO_NETWORK` | Always `preprod` for this project. |
 | `DEMETER_API_KEY` | Chain access for preprod through [Demeter](https://demeter.run). |
 | `BLOCKFROST_PROJECT_ID` | Alternative chain access through [Blockfrost](https://blockfrost.io), used when there is no Demeter key. |
+| `PAYDAY_FAUCET` | Optional, preprod demo only: `on` shows "Get 1,000 test dollars" in the app. The app's server mints pdUSD from the `PAYDAY_DEPLOY_SKEY` key (the token's issuer) to the wallet that asks, once per wallet per UTC day. Off when blank. |
+| `PAYDAY_FAUCET_DAILY_MAX` | Optional: the most faucet mints a day in all (default 50). Each mint also sends about 1 ADA (the ledger minimum) from the deploy wallet with the tokens. |
 | `PAYDAY_PROVIDER` | Optional: `demeter` or `blockfrost` to use that provider only, even when both keys are set. Blank: Demeter wins. |
 | `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` | Written by `just -f devnet/Justfile dev` when a local devnet is running. Leave them blank or commented out otherwise. A devnet is only used when asked for by name (`--network devnet`, `network=devnet`, `just -f off-chain/Justfile test-devnet`); while `INDEXER_URL` is set, preprod commands stop and say so. |
 | `PAYDAY_DEPLOY_SKEY` | Absolute path (or one starting with `~/`) to the deployer's cardano-cli payment signing key file, for the deploy and for off-chain commands such as `mint-pdusd`. Keep the key outside this folder; the key itself never goes in `.env`. |

@@ -7,6 +7,7 @@ import { defineConfig, type ProxyOptions } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import wasm from "vite-plugin-wasm";
 
+import { faucetPlugin } from "./faucetServer";
 import { chooseProvider } from "./provider";
 
 // The provider key never reaches the browser. The dev/preview server reads it
@@ -76,7 +77,7 @@ const dollarUnit = (process.env.USDCX_UNIT ?? "").trim() || (pdusd?.unit ?? "");
 const dollarIsTest = !!pdusd && dollarUnit === pdusd.unit;
 
 export default defineConfig({
-  plugins: [react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],
+  plugins: [faucetPlugin(pdusd, resolve(__dirname, "..")), react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],
   define: {
     // Which provider is configured (a name, never the key).
     __CHAIN_SOURCE__: JSON.stringify(source),
