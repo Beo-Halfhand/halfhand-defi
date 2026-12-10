@@ -50,6 +50,38 @@ export type PaydayScripts = {
   refLockAddress: string;
 };
 
+/**
+ * The launch record the deploy component writes to deployments/<network>.json
+ * (deploy/src/record.ts). The app reads this: public facts only.
+ */
+export type LaunchRecord = {
+  network: string;
+  settings: { policyId: string; tokenNameHex: string; address: string; utxo: string };
+  pot: { scriptHash: string; policyId: string; address: string; referenceScriptUtxo: string };
+  fee: { bps: number; address: string };
+  testDollar?: { unit: string; label: string };
+};
+
+const ref = (s: string) => {
+  const [txHash, i] = s.split("#");
+  return { txHash, outputIndex: Number(i) };
+};
+
+/** What PaydayContract needs from a launch record (scripts run by reference). */
+export function scriptsFromRecord(r: LaunchRecord): PaydayScripts & { paydayRef: { txHash: string; outputIndex: number } } {
+  return {
+    settingsCode: "",
+    settingsPolicyId: r.settings.policyId,
+    settingsAddress: r.settings.address,
+    settingsUnit: r.settings.policyId + r.settings.tokenNameHex,
+    paydayCode: "",
+    paydayHash: r.pot.scriptHash,
+    paydayAddress: r.pot.address,
+    refLockAddress: "",
+    paydayRef: ref(r.pot.referenceScriptUtxo),
+  };
+}
+
 /** A native script no transaction can satisfy: "any of nothing". */
 export const LOCK_FOREVER: NativeScript = { type: "any", scripts: [] };
 

@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { hasBundledBlueprint } from "../blueprint.js";
 import { resolveNetwork } from "../node.js";
 import { keyHashOf, PaydayContract } from "./contract.js";
-import type { Deployment } from "./scripts.js";
+import type { Deployment, LaunchRecord } from "./scripts.js";
 
 // Every Payday flow, end to end, on a local Yaci devnet: deploy the fee
 // settings and the reference script, mint a test dollar, create a payroll
@@ -214,6 +214,20 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     await send(await as("a").removePayee(potId, 0, signers), w.a, w.c);
     expect((await as("a").pot(potId)).datum.payees).toHaveLength(0);
   }, 300_000);
+
+  it("runs from the deploy component's launch record too", async () => {
+    const s = as("a").scripts;
+    const record: LaunchRecord = {
+      network: "devnet",
+      settings: { policyId: s.settingsPolicyId, tokenNameHex: dep.settings.tokenName, address: s.settingsAddress, utxo: "" },
+      pot: { scriptHash: s.paydayHash, policyId: s.paydayHash, address: s.paydayAddress, referenceScriptUtxo: `${dep.paydayRef!.txHash}#${dep.paydayRef!.outputIndex}` },
+      fee: { bps: FEE_BPS, address: addr.fees },
+    };
+    const viaRecord = new PaydayContract({ provider, network, networkId: 0, wallet: w.c, record, upperMs: UPPER });
+    const before = (await viaRecord.pot(potId)).balance;
+    await send(await viaRecord.topUp(potId, 5n * DOLLAR));
+    expect((await viaRecord.pot(potId)).balance).toBe(before + 5n * DOLLAR);
+  }, 120_000);
 
   it("withdraws what nobody is owed", async () => {
     const pot = await as("a").pot(potId);

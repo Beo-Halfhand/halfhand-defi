@@ -1,4 +1,4 @@
-# Off-chain component (MeshJS) — GiftCard
+# Off-chain component (MeshJS) — Payday
 # Part of halfhand-defi
 #
 # @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
@@ -27,16 +27,19 @@ test: _install
 dev: _install
     npm run start
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# Mint the demo's test dollar, "tUSD (test)", on preprod (or a running devnet)
+# with the wallet in .env (MNEMONIC, or PAYDAY_DEPLOY_SKEY like the deploy
+# component). Prints the unit to put in ../.env as USDCX_UNIT. Mainnet: USDCx.
+mint-tusd dollars="100000" to="": _install
+    npx tsx src/cli.ts mint-tusd {{dollars}} {{to}}
 
-# Redeem the gift card produced by the create transaction <txhash>.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+# List the Payday pots on the configured network.
+pots: _install
+    npx tsx src/cli.ts pots
+
+# Run the Payday flows on a running devnet (start one: just -f ../devnet/Justfile dev).
+test-devnet: _install
+    @npx vitest run src/payday/payday.devnet.test.ts
 
 clean:
     @rm -rf node_modules dist

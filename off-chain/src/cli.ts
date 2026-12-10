@@ -1,6 +1,10 @@
 import { hasBundledBlueprint } from "./blueprint.js";
 import { createProvider, loadEnv, readDeployment, resolveNetwork, walletFromEnv, writeDeployment } from "./node.js";
-import { PaydayContract } from "./payday/contract.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { mintTestDollar, PaydayContract } from "./payday/contract.js";
 import { resolveScripts, type Deployment } from "./payday/scripts.js";
 import { TxBuilder } from "@meshsdk/core";
 
@@ -61,17 +65,22 @@ async function deploy(feeBps: string, feeAddress: string) {
   printDeployment(dep);
 }
 
+/** Where the test dollar is recorded, next to the deploy component's launch record. */
+const tusdPath = (name: string) => resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "deployments", `${name}.tusd.json`);
+
 async function mintTusd(dollars: string, to?: string) {
-  const { env, provider, wallet, network, name } = await wire();
-  const dep = readDeployment(name);
-  if (!dep) throw new Error(`Deploy first (no deployments/${name}.json).`);
-  const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, deployment: dep });
-  const res = await c.mintTestDollar(BigInt(dollars) * 1_000_000n, to);
+  const { provider, wallet, network, name } = await wire();
+  if (name === "mainnet") throw new Error("The test dollar is for test networks only. Mainnet pays in USDCx.");
+  const builder = new TxBuilder({ network, provider });
+  const res = await mintTestDollar(builder, wallet, BigInt(dollars) * 1_000_000n, to);
   await res.built.sign();
   await res.built.submit();
   await confirm(res.built);
-  writeDeployment({ ...dep, testDollar: { unit: res.unit, policyId: res.policyId, name: res.name, label: "tUSD (test)", issuerKeyHash: res.issuerKeyHash } });
-  console.log(`Minted ${dollars} tUSD (test). Unit: ${res.unit}`);
+  const p = tusdPath(name);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify({ label: "tUSD (test)", unit: res.unit, policyId: res.policyId, assetNameHex: res.name, issuerKeyHash: res.issuerKeyHash, mintTx: res.built.txHash }, null, 2) + "\n");
+  console.log(`Minted ${dollars} tUSD (test) in ${res.built.txHash}.`);
+  console.log(`Unit: ${res.unit}  (put it in ../.env as USDCX_UNIT; also saved to deployments/${name}.tusd.json)`);
 }
 
 async function pots() {

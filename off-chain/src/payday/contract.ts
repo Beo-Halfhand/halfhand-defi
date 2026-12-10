@@ -58,7 +58,9 @@ import {
   settingsScript,
   testDollarPolicy,
   testDollarPolicyId,
+  scriptsFromRecord,
   type Deployment,
+  type LaunchRecord,
   type PaydayScripts,
 } from "./scripts.js";
 
@@ -120,7 +122,10 @@ export type PaydayInput = {
   /** 0 for test networks. */
   networkId: 0 | 1;
   wallet: TxWallet;
-  deployment: Deployment;
+  /** Either this project's own deployment (devnet tests, CLI)… */
+  deployment?: Deployment;
+  /** …or the launch record the deploy component wrote (deployments/<network>.json). */
+  record?: LaunchRecord;
   /** POSIX ms; defaults to Date.now. Tests may pass the devnet's clock. */
   clock?: () => number;
   /** Upper validity bound, ms ahead of now (default 2 minutes). */
@@ -130,7 +135,8 @@ export type PaydayInput = {
 export class PaydayContract {
   readonly builder: TxBuilder;
   readonly scripts: PaydayScripts;
-  readonly deployment: Deployment;
+  readonly deployment?: Deployment;
+  private readonly refUtxo?: { txHash: string; outputIndex: number };
   private readonly provider: ChainProvider;
   private readonly wallet: TxWallet;
   private readonly networkId: 0 | 1;
@@ -145,7 +151,16 @@ export class PaydayContract {
     this.clock = input.clock ?? Date.now;
     this.upperMs = input.upperMs ?? UPPER_MS;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
-    this.scripts = resolveScripts(input.deployment, this.builder);
+    if (input.record) {
+      const s = scriptsFromRecord(input.record);
+      this.scripts = s;
+      this.refUtxo = s.paydayRef;
+    } else if (input.deployment) {
+      this.scripts = resolveScripts(input.deployment, this.builder);
+      this.refUtxo = input.deployment.paydayRef;
+    } else {
+      throw new Error("Payday isn't deployed on this network yet.");
+    }
   }
 
   // ------------------------------------------------------------ deployment
@@ -199,8 +214,9 @@ export class PaydayContract {
   }
 
   /** Publish the payday script as a reference script at an address no one can spend. */
-  publishReferenceScript = async (): Promise<BuiltTx> =>
-    this.builder.build(
+  publishReferenceScript = async (): Promise<BuiltTx> => {
+    if (!this.scripts.paydayCode) throw new Error("Publishing needs this project's own deployment, not a launch record.");
+    return this.builder.build(
       [
         output({
           address: this.scripts.refLockAddress,
@@ -210,31 +226,15 @@ export class PaydayContract {
       ],
       { payer: this.wallet },
     );
-
-  /**
-   * Mint the demo's test dollar ("tUSD (test)") to the wallet. A single-key
-   * policy: only the issuing wallet can mint. Mainnet pays in USDCx instead.
-   */
-  mintTestDollar = async (amount: bigint, to?: string): Promise<{ built: BuiltTx; unit: string; policyId: string; name: string; issuerKeyHash: string }> => {
-    const { changeAddress } = await this.builder.readPayer(this.wallet);
-    const issuerKeyHash = keyHashOf(changeAddress);
-    const policyId = testDollarPolicyId(issuerKeyHash);
-    const name = stringToHex("tUSD");
-    const built = await this.builder.build(
-      [
-        mint.native({ script: testDollarPolicy(issuerKeyHash), assets: { [name]: amount } }),
-        output({ address: to ?? changeAddress, value: { [policyId + name]: amount } }),
-        guard.pubKey({ keyHash: issuerKeyHash }),
-      ],
-      { payer: this.wallet },
-    );
-    return { built, unit: policyId + name, policyId, name, issuerKeyHash };
   };
+
+  /** Mint the demo's test dollar to the wallet (see `mintTestDollar`). */
+  mintTestDollar = (amount: bigint, to?: string) => mintTestDollar(this.builder, this.wallet, amount, to);
 
   // ------------------------------------------------------------ reading
 
   private paydayRef() {
-    const ref = this.deployment.paydayRef;
+    const ref = this.refUtxo;
     if (!ref) throw new Error("The payday reference script isn't published yet (deployment.paydayRef).");
     return { reference: ref, version: LANGUAGE_VERSION };
   }
@@ -349,8 +349,8 @@ export class PaydayContract {
     const name = potTokenName(seed.txHash, seed.outputIndex);
     const potId = this.scripts.paydayHash + name;
     const value: Record<string, bigint> = { [potId]: 1n };
-    if (unit.policy === "") value.lovelace = input.deposit;
-    else value[unitKey(unit)] = input.deposit;
+    // An empty deposit is fine: the builder adds the ADA the pot needs to exist.
+    if (input.deposit > 0n) value[unitKey(unit)] = input.deposit;
 
     const built = await this.builder.build(
       [
@@ -529,6 +529,26 @@ export class PaydayContract {
     );
     return { built, amount: q.amount, fee: q.fee };
   };
+}
+
+/**
+ * Mint the demo's test dollar ("tUSD (test)") on a test network. A single-key
+ * policy: only the issuing wallet can ever mint it. Mainnet pays in USDCx.
+ */
+export async function mintTestDollar(builder: TxBuilder, wallet: TxWallet, amount: bigint, to?: string) {
+  const { changeAddress } = await builder.readPayer(wallet);
+  const issuerKeyHash = keyHashOf(changeAddress);
+  const policyId = testDollarPolicyId(issuerKeyHash);
+  const name = stringToHex("tUSD");
+  const built = await builder.build(
+    [
+      mint.native({ script: testDollarPolicy(issuerKeyHash), assets: { [name]: amount } }),
+      output({ address: to ?? changeAddress, value: { [policyId + name]: amount } }),
+      guard.pubKey({ keyHash: issuerKeyHash }),
+    ],
+    { payer: wallet },
+  );
+  return { built, unit: policyId + name, policyId, name, issuerKeyHash };
 }
 
 function resolveUnit(builder: TxBuilder, code: string, tokenName: string) {

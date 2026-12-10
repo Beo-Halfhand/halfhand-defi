@@ -45,7 +45,10 @@ export type PaydayEnv = {
   network: Network;
   networkId: 0 | 1;
   provider: ProviderConfig;
+  /** The signing wallet: a seed phrase (MNEMONIC)… */
   mnemonic: string[];
+  /** …or the deployer's cardano-cli key file (PAYDAY_DEPLOY_SKEY), shared with the deploy component. */
+  skeyPath?: string;
 };
 
 export type EnvResult =
@@ -93,7 +96,8 @@ export function loadEnv(
   }
 
   // A signing wallet is needed in both modes.
-  if (!mnemonicRaw.trim()) missing.push("MNEMONIC");
+  const skeyPath = (process.env.PAYDAY_DEPLOY_SKEY ?? "").trim();
+  if (!mnemonicRaw.trim() && !skeyPath) missing.push("MNEMONIC (or PAYDAY_DEPLOY_SKEY)");
   if (missing.length > 0) return { ok: false, missing };
 
   return {
@@ -102,7 +106,8 @@ export function loadEnv(
       network,
       networkId: NETWORK_IDS[network],
       provider,
-      mnemonic: mnemonicRaw.trim().split(/\s+/),
+      mnemonic: mnemonicRaw.trim() ? mnemonicRaw.trim().split(/\s+/) : [],
+      skeyPath: skeyPath || undefined,
     },
   };
 }
@@ -176,14 +181,21 @@ export function writeDeployment(d: Deployment): string {
   return p;
 }
 
-/** A mnemonic-backed MeshWallet on the env's provider. */
+/** Read a cardano-cli payment signing key file; only its cborHex is used, never printed. */
+function readSigningKey(path: string): string {
+  if (!existsSync(path)) throw new Error("PAYDAY_DEPLOY_SKEY does not point at a file.");
+  const cborHex = (JSON.parse(readFileSync(path, "utf-8")) as { cborHex?: unknown }).cborHex;
+  if (typeof cborHex !== "string" || !/^5820[0-9a-fA-F]{64}$/.test(cborHex))
+    throw new Error("PAYDAY_DEPLOY_SKEY must be a cardano-cli payment signing key (cborHex 5820…).");
+  return cborHex;
+}
+
+/** The env's signing wallet (seed phrase, else the deployer key file) on its provider. */
 export async function walletFromEnv(env: PaydayEnv, provider: ChainProvider): Promise<MeshWallet> {
-  const wallet = new MeshWallet({
-    networkId: env.networkId,
-    fetcher: provider,
-    submitter: provider,
-    key: { type: "mnemonic", words: env.mnemonic },
-  });
+  const key = env.mnemonic.length
+    ? ({ type: "mnemonic", words: env.mnemonic } as const)
+    : ({ type: "cli", payment: readSigningKey(resolve(here, "..", "..", env.skeyPath!)) } as const);
+  const wallet = new MeshWallet({ networkId: env.networkId, fetcher: provider, submitter: provider, key });
   await wallet.init();
   return wallet;
 }
