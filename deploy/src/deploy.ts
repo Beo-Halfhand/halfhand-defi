@@ -64,7 +64,7 @@ One transaction would:
   5. need the signature of key ${plan.deployerKeyHash}
 
 Teams then create pots at ${s.potAddress}
-(or the same script with their own stake key).
+(no stake part: the app finds and spends pots only at this address).
 
 Afterwards it writes ${rel(deploymentPath(target))}${target === "preprod" ? " and this table into README.md:" : "."}`);
 }

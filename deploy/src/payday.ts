@@ -203,7 +203,7 @@ export type DeployScripts = {
   paydayScript: string;
   /** Pot NFT policy id = pot script hash (one multivalidator). */
   paydayPolicyId: string;
-  /** Pot address with no stake part; a team may add its own stake key. */
+  /** Pot address with no stake part, the only one the app reads and writes pots at. */
   potAddress: string;
   /** Where the pot script is kept as a reference script: a native script nobody can satisfy. */
   referenceAddress: string;
