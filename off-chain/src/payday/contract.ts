@@ -152,6 +152,8 @@ export class PaydayContract {
     this.upperMs = input.upperMs ?? UPPER_MS;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     if (input.record) {
+      if (input.record.status === "pending")
+        throw new Error("Payday is launching on this network. Try again in a minute.");
       const s = scriptsFromRecord(input.record);
       this.scripts = s;
       this.refUtxo = s.paydayRef;

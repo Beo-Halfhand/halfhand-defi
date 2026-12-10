@@ -4,7 +4,7 @@ import { BrowserWallet } from "@meshsdk/core";
 import { chainSource, providerIsPreprod } from "./lib/chain";
 import { plainError } from "./lib/errors";
 import { FAUCET_URL } from "./lib/format";
-import { demoMode, paymentsLive } from "./lib/payday";
+import { demoMode, launching, paymentsLive } from "./lib/payday";
 import { money, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, type WalletInfo } from "./lib/wallet";
 import History from "./screens/PaymentHistory";
@@ -97,7 +97,10 @@ export default function App() {
           </Notice>
         )}
         {demoMode && <Notice tone="warn">Example data. These people and payments aren't real.</Notice>}
-        {!paymentsLive && !demoMode && (
+        {launching && !demoMode && (
+          <Notice tone="info">Payday is launching on the test network. Payments switch on in a minute or two; restart the app then.</Notice>
+        )}
+        {!paymentsLive && !launching && !demoMode && (
           <Notice tone="info">Payments aren't switched on yet. You can try every screen; nothing is sent.</Notice>
         )}
 

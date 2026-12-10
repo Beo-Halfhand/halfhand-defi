@@ -56,6 +56,8 @@ export type PaydayScripts = {
  */
 export type LaunchRecord = {
   network: string;
+  /** "pending" while the launch transaction is on its way; build nothing from it until "confirmed". */
+  status?: "pending" | "confirmed";
   settings: { policyId: string; tokenNameHex: string; address: string; utxo: string };
   pot: { scriptHash: string; policyId: string; address: string; referenceScriptUtxo: string };
   fee: { bps: number; address: string };

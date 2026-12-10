@@ -71,7 +71,10 @@ export type Payment = {
   txHash: string;
 };
 
-const record = __PAYDAY_RECORD__;
+// A record the deploy wrote just before sending is "pending": the launch may
+// not be on chain yet, so nothing is built from it until it says "confirmed".
+export const launching = __PAYDAY_RECORD__?.status === "pending";
+const record = launching ? null : __PAYDAY_RECORD__;
 export const paymentsLive = record !== null;
 
 /** `?demo` in the URL fills the screens with clearly labelled example data. */

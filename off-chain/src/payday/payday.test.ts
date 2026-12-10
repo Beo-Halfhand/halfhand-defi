@@ -73,3 +73,20 @@ describe("data", () => {
     expect(potTokenName("00".repeat(32), 1)).not.toBe(potTokenName("00".repeat(32), 2));
   });
 });
+
+describe("launch record", () => {
+  it("builds nothing from a launch that is still pending", async () => {
+    const { PaydayContract } = await import("./contract.js");
+    const record = {
+      network: "preprod",
+      status: "pending" as const,
+      settings: { policyId: "aa".repeat(28), tokenNameHex: "00", address: ADDR, utxo: `${"bb".repeat(32)}#0` },
+      pot: { scriptHash: "cc".repeat(28), policyId: "cc".repeat(28), address: ADDR, referenceScriptUtxo: `${"dd".repeat(32)}#0` },
+      fee: { bps: 50, address: ADDR },
+    };
+    const make = (r: typeof record | (Omit<typeof record, "status"> & { status: "confirmed" })) =>
+      new PaydayContract({ provider: {} as never, network: "preprod", networkId: 0, wallet: {} as never, record: r });
+    expect(() => make(record)).toThrow(/launching/);
+    expect(() => make({ ...record, status: "confirmed" })).not.toThrow();
+  });
+});
