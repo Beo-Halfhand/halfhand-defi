@@ -1,0 +1,8 @@
+{
+  "label": "pdUSD (Payday test dollar)",
+  "unit": "1862f4e448ab01c2fa42888ec074e13c0b4d011150c59e59c572b3657064555344",
+  "policyId": "1862f4e448ab01c2fa42888ec074e13c0b4d011150c59e59c572b365",
+  "assetNameHex": "7064555344",
+  "issuerKeyHash": "76a17c12ad6f1aba8d8bc2a1039983c8f0abbb52d2da446f0efdb623",
+  "mintTx": "7356c0778d8201c38103c74cb69c8bb985bd2ef9082238cb8f0b89063f74422d"
+}
