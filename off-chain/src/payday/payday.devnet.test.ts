@@ -300,6 +300,45 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     if (quote.fee === fee) expect(quote.feeAda).toBe(feeOut.addedAda);
   }, 240_000);
 
+  it("back pay, as the app does it: a payroll set up with someone who started 8 days ago, funded, claimed right away", async () => {
+    const DAY = 86_400_000;
+    const WEEK = 7 * DAY;
+    const WEEKLY = 100n * DOLLAR;
+    const pdUSD = { policy: unit.slice(0, 56), name: unit.slice(56) };
+    // The app: a 1-of-1 team, nothing deposited at creation, the person listed with a past start.
+    const team = { members: [keyHashOf(addr.a)], threshold: 1 };
+    const start = Date.now() - 8 * DAY;
+    const payees = [{ address: addr.c, amount: WEEKLY, start, period: WEEK, claimed: 0n, end: null }];
+    const created = await as("a").createPot({ team, unit: pdUSD, deposit: 0n, payees, signers: team.members });
+    await send(created.built);
+    const id = created.potId;
+    expect((await as("a").pot(id)).datum.payees[0].start).toBe(start);
+
+    // Before funding: one week is earned, but there is nothing to pay it from.
+    const unfunded = await as("c").quote(id, 0);
+    expect(unfunded.owed).toBe(WEEKLY);
+    expect(unfunded.short).toBe(true);
+
+    // Fund (the app's Fund card), then the person claims at once.
+    await send(await as("a").topUp(id, 500n * DOLLAR));
+    const q = await as("c").quote(id, 0);
+    expect(q.amount).toBe(WEEKLY);
+    expect(q.short).toBe(false);
+    const cBefore = await balance("c", unit);
+    const feesBefore = await balance("fees", unit);
+    const { built, amount, fee } = await as("c").claim(id, 0);
+    await send(built);
+    expect(amount).toBe(WEEKLY);
+    expect(fee).toBe((WEEKLY * BigInt(FEE_BPS)) / 10_000n);
+    expect(await balance("c", unit)).toBe(cBefore + WEEKLY);
+    expect(await balance("fees", unit)).toBe(feesBefore + fee);
+    const after = await as("a").pot(id);
+    expect(after.balance).toBe(500n * DOLLAR - WEEKLY - fee);
+    expect(after.datum.payees[0].claimed).toBe(WEEKLY);
+    // Nothing more until the next payday.
+    expect((await as("c").quote(id, 0)).owed).toBe(0n);
+  }, 240_000);
+
   it("withdraws what nobody is owed", async () => {
     const pot = await as("a").pot(potId);
     const signers = [addr.a, addr.b].map(keyHashOf);
