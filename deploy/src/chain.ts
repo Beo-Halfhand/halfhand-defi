@@ -12,9 +12,6 @@ import type { NetworkInput } from "@meshsdk/core";
 
 import { projectRoot } from "./payday.js";
 
-export type Target = "preprod" | "devnet";
-export type ChainProvider = BlockfrostProvider | YaciProvider;
-
 /**
  * Load ../.env (or the file named by PAYDAY_ENV_FILE) without overriding
  * anything already in the environment.
@@ -23,6 +20,13 @@ export function loadRootEnv(): void {
   const path = (process.env.PAYDAY_ENV_FILE ?? "").trim() || resolve(projectRoot, ".env");
   if (existsSync(path)) loadDotenv({ path, override: false, quiet: true } as never);
 }
+
+// <shared-chain> From here to </shared-chain> is copied byte for byte into
+// off-chain/src/chain.ts (components share no code; a test there checks the
+// copy). Change it here, then copy it there.
+
+export type Target = "preprod" | "devnet";
+export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 const env = (name: string) => (process.env[name] ?? "").trim();
 
@@ -116,3 +120,5 @@ export async function waitForTx(
   }
   throw new Error(`Transaction ${built.txHash} did not land within ${timeoutMs / 1000}s`);
 }
+
+// </shared-chain>

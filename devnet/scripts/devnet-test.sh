@@ -235,13 +235,19 @@ probe();
 # standalone smoke test.
 INDEXER_URL="$API_URL" node integration.test.mjs
 
-# Run any off-chain or fullstack component's suite against this devnet too. Its
-# integration tests pick up INDEXER_URL and self-skip when no devnet is set.
+# Run any off-chain or fullstack component's suite against this devnet too. A
+# component with a `test-devnet` recipe chooses the devnet by name there (its
+# plain `test` never follows INDEXER_URL); otherwise its `test` picks up
+# INDEXER_URL and self-skips when no devnet is set.
 for component in off-chain protocol; do
   if [ -f "../$component/Justfile" ]; then
     echo "Running $component integration tests against the devnet ..."
+    recipe=test
+    if just -f "../$component/Justfile" --summary 2>/dev/null | tr ' ' '\n' | grep -qx test-devnet; then
+      recipe=test-devnet
+    fi
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
-      just -f "../$component/Justfile" test
+      just -f "../$component/Justfile" "$recipe"
   fi
 done
 

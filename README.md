@@ -75,12 +75,18 @@ reads the same file.
 | `CARDANO_NETWORK` | Always `preprod` for this project. |
 | `DEMETER_API_KEY` | Chain access for preprod through [Demeter](https://demeter.run). |
 | `BLOCKFROST_PROJECT_ID` | Alternative chain access through [Blockfrost](https://blockfrost.io), used when there is no Demeter key. |
-| `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` | Written by `just -f devnet/Justfile dev` when a local devnet is running. Leave them blank otherwise. |
-| `PAYDAY_DEPLOY_SKEY` | Deploy only: path to the deployer's cardano-cli payment signing key file. The key itself never goes in `.env`. |
+| `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` | Written by `just -f devnet/Justfile dev` when a local devnet is running. Leave them blank or commented out otherwise. A devnet is only used when asked for by name (`--network devnet`, `network=devnet`, `just -f off-chain/Justfile test-devnet`); while `INDEXER_URL` is set, preprod commands stop and say so. |
+| `PAYDAY_DEPLOY_SKEY` | Path to the deployer's cardano-cli payment signing key file, for the deploy and for off-chain commands such as `mint-pdusd`. The key itself never goes in `.env`. |
+| `MNEMONIC` | Off-chain only, optional: a seed phrase to sign with instead of `PAYDAY_DEPLOY_SKEY`. Leave it blank to use the key file. |
 | `PAYDAY_DEPLOY_ADDRESS` | Deploy only, optional: the deployer's address, if its funds sit at an address with a stake part. Also lets the dry run price the real transaction without the key. |
 | `PAYDAY_FEE_BPS` | Deploy only, optional: the starting fee in basis points (default 50, which is 0.5%; at most 500). |
 | `PAYDAY_FEE_ADDRESS` | Deploy only, optional: where fees go (default: the deployer's address). |
 | `PAYDAY_FEE_DELAY_MS` | Deploy only, optional: notice before a fee change applies (default and minimum: one day). |
+
+The deploy and the off-chain commands choose chain access the same way:
+Demeter when `DEMETER_API_KEY` is set, else Blockfrost when
+`BLOCKFROST_PROJECT_ID` is set. Each off-chain command first prints one line
+naming it, such as `network: preprod via Blockfrost`, and never a key.
 
 Never commit `.env` or a signing key.
 

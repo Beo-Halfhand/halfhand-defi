@@ -20,26 +20,31 @@ _install:
 build: _install
     @npm run --silent build
 
+# Unit tests. The devnet suite is skipped here: it runs only when asked for.
 test: _install
     @npm run --silent test
+
+# Every test, the devnet flows included, on a running Yaci devnet (start one:
+# just -f ../devnet/Justfile dev). The devnet is chosen by name here, never by
+# INDEXER_URL being in ../.env; its address is INDEXER_URL when set, else
+# Yaci DevKit's own.
+test-devnet: _install
+    @PAYDAY_TEST_DEVNET=1 npm run --silent test
 
 # Status: show the loaded blueprint and whether the env is ready for txs.
 dev: _install
     npm run start
 
-# Mint the demo's test dollar, "pdUSD (Payday test dollar)", on preprod (or a running devnet)
-# with the wallet in .env (MNEMONIC, or PAYDAY_DEPLOY_SKEY like the deploy
+# Mint the demo's test dollar, "pdUSD (Payday test dollar)", on preprod with
+# the wallet in .env (MNEMONIC, or PAYDAY_DEPLOY_SKEY like the deploy
 # component). Prints the unit to put in ../.env as USDCX_UNIT. Mainnet: USDCx.
-mint-pdusd dollars="100000" to="": _install
-    npx tsx src/cli.ts mint-pdusd {{dollars}} {{to}}
+# A local devnet instead: network=devnet.
+mint-pdusd dollars="100000" to="" network="preprod": _install
+    npx tsx src/cli.ts --network {{network}} mint-pdusd {{dollars}} {{to}}
 
-# List the Payday pots on the configured network.
-pots: _install
-    npx tsx src/cli.ts pots
-
-# Run the Payday flows on a running devnet (start one: just -f ../devnet/Justfile dev).
-test-devnet: _install
-    @npx vitest run src/payday/payday.devnet.test.ts
+# List the Payday pots on preprod (network=devnet for a local devnet).
+pots network="preprod": _install
+    npx tsx src/cli.ts --network {{network}} pots
 
 clean:
     @rm -rf node_modules dist

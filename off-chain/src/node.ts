@@ -3,48 +3,37 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { config as loadDotenv } from "dotenv";
-import {
-  BlockfrostProvider,
-  customNetwork,
-  MeshWallet,
-  NetworkInput,
-  YaciProvider,
-} from "@meshsdk/core";
+import { MeshWallet, YaciProvider, type NetworkInput } from "@meshsdk/core";
 
+import {
+  assertPreprod,
+  createProvider as providerFor,
+  providerSource,
+  resolveNetwork as networkFor,
+  type ChainProvider,
+  type Target,
+} from "./chain.js";
 import { PaydayContract } from "./payday/contract.js";
 import type { Deployment } from "./payday/scripts.js";
+
+export { waitForTx } from "./chain.js";
+export type { ChainProvider, Target };
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
 // (via dotenv); frontends import the package root ("." → ./contract), which
 // already carries the bundled blueprint, and build their own BrowserWallet.
-
-const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
-export type Network = keyof typeof NETWORK_IDS;
-
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
-
-// How this project reaches the chain. The choice is driven entirely by the
-// shared ../.env, which is the cardano-init interface contract's connection
-// seam — this code never names the tool that wrote it:
 //
-//   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
-//     YaciProvider against its Blockfrost-compatible API; no API key is
-//     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
-//     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
-
-export type ProviderConfig =
-  | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+// The provider choice is the deploy component's (./chain.ts): preprod through
+// Demeter (DEMETER_API_KEY) or Blockfrost (BLOCKFROST_PROJECT_ID), and a local
+// devnet only when asked for by name. INDEXER_URL alone never selects one.
 
 export type PaydayEnv = {
-  network: Network;
-  networkId: 0 | 1;
-  provider: ProviderConfig;
+  /** preprod, or a local devnet when asked for by name. */
+  target: Target;
+  networkId: 0;
+  /** How the chain is reached, by name only (never a key): "Blockfrost", "Demeter", "the local devnet". */
+  via: string;
   /** The signing wallet: a seed phrase (MNEMONIC)… */
   mnemonic: string[];
   /** …or the deployer's cardano-cli key file (PAYDAY_DEPLOY_SKEY), shared with the deploy component. */
@@ -53,114 +42,112 @@ export type PaydayEnv = {
 
 export type EnvResult =
   | { ok: true; env: PaydayEnv }
-  | { ok: false; missing: string[] };
+  | { ok: false; missing: string[]; conflict?: string };
+
+type Env = Record<string, string | undefined>;
+const read = (env: Env, name: string) => (env[name] ?? "").trim();
+
+/**
+ * Why a preprod run must not go on, or null. A devnet's INDEXER_URL next to
+ * CARDANO_NETWORK=preprod is a conflict: it is refused rather than guessed.
+ * Names keys only, never their values.
+ */
+export function preprodConflict(env: Env = process.env): string | null {
+  const network = read(env, "CARDANO_NETWORK");
+  if (network && network !== "preprod") {
+    return "CARDANO_NETWORK in .env names a network other than preprod. Off-chain runs on preprod, or on a local devnet with --network devnet.";
+  }
+  if (read(env, "INDEXER_URL")) {
+    const which = network ? "CARDANO_NETWORK is preprod" : "The network is preprod (the default)";
+    return `${which}, but INDEXER_URL (a local devnet) is also set in .env. Comment out INDEXER_URL to use preprod, or add --network devnet to use the devnet.`;
+  }
+  return null;
+}
+
+/** "Blockfrost (BLOCKFROST_PROJECT_ID)" → "Blockfrost"; the devnet by name. */
+const viaName = (target: Target, source: string) =>
+  target === "devnet" ? "the local devnet" : source.replace(/ \(.*\)$/, "");
 
 /**
  * Load configuration from the environment. Reads the given dotenv files (the
- * shared `../.env` for CARDANO_NETWORK + the infrastructure connection details,
- * and the gitignored `.env.local` for secrets) without overriding anything
- * already set in `process.env`.
+ * shared `../.env` for the connection, and the gitignored `.env.local` for
+ * secrets) without overriding anything already set in `process.env`.
  *
- * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
- * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preprod).
+ * `target` is preprod unless the caller asks for a devnet by name. Needs a
+ * provider for that target (preprod: DEMETER_API_KEY or BLOCKFROST_PROJECT_ID;
+ * devnet: INDEXER_URL) and a signing wallet (MNEMONIC or PAYDAY_DEPLOY_SKEY).
  */
 export function loadEnv(
+  target: Target = "preprod",
   envFiles = ["../.env", ".env.local", ".env"],
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
-
-  const network = (process.env.CARDANO_NETWORK ?? "preprod") as Network;
-  const mnemonicRaw = process.env.MNEMONIC ?? "";
-  const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
-
-  const missing: string[] = [];
-  if (!(network in NETWORK_IDS))
-    missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
-
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
-  let provider: ProviderConfig;
-  if (indexerUrl) {
-    const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
-    provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
-  } else {
-    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
-    provider = {
-      kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
-    };
+  if (target !== "preprod" && target !== "devnet") {
+    return { ok: false, missing: [], conflict: "The network must be preprod or devnet." };
+  }
+  if (target === "preprod") {
+    const conflict = preprodConflict();
+    if (conflict) return { ok: false, missing: [], conflict };
   }
 
-  // A signing wallet is needed in both modes.
-  const skeyPath = (process.env.PAYDAY_DEPLOY_SKEY ?? "").trim();
-  if (!mnemonicRaw.trim() && !skeyPath) missing.push("MNEMONIC (or PAYDAY_DEPLOY_SKEY)");
-  if (missing.length > 0) return { ok: false, missing };
+  const missing: string[] = [];
+  const source = providerSource(target);
+  if (!source) {
+    missing.push(
+      target === "devnet"
+        ? "INDEXER_URL (start a devnet: just -f ../devnet/Justfile dev)"
+        : "BLOCKFROST_PROJECT_ID or DEMETER_API_KEY",
+    );
+  }
+  const mnemonicRaw = read(process.env, "MNEMONIC");
+  const skeyPath = read(process.env, "PAYDAY_DEPLOY_SKEY");
+  if (!mnemonicRaw && !skeyPath) missing.push("MNEMONIC (or PAYDAY_DEPLOY_SKEY)");
+  if (missing.length > 0 || !source) return { ok: false, missing };
 
   return {
     ok: true,
     env: {
-      network,
-      networkId: NETWORK_IDS[network],
-      provider,
-      mnemonic: mnemonicRaw.trim() ? mnemonicRaw.trim().split(/\s+/) : [],
+      target,
+      networkId: 0,
+      via: viaName(target, source),
+      mnemonic: mnemonicRaw ? mnemonicRaw.split(/\s+/) : [],
       skeyPath: skeyPath || undefined,
     },
   };
 }
 
-/** Construct the chain provider described by the resolved environment. */
-export function createProvider(config: ProviderConfig): ChainProvider {
-  if (config.kind === "yaci") {
-    // Two-arg form wires up the faucet/topup admin API when available.
-    return config.adminUrl
-      ? new YaciProvider(config.url, config.adminUrl)
-      : new YaciProvider(config.url);
+/** `--network preprod|devnet` anywhere in the arguments; the rest are the command's. */
+export function parseTarget(argv: string[]): { target: Target; rest: string[] } {
+  const rest: string[] = [];
+  let target: Target = "preprod";
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--network") {
+      const t = argv[++i];
+      if (t !== "preprod" && t !== "devnet") throw new Error("--network must be preprod or devnet.");
+      target = t;
+    } else rest.push(argv[i]);
   }
-  // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  return { target, rest };
 }
 
-/**
- * The network to build for. A public network is known by name. A local
- * devnet is described as a `customNetwork` with its own slot clock (it
- * restarts with a new genesis): its slot length and epoch length from the
- * indexer's `/genesis` when it serves one (else 1 s slots), and its start from
- * the latest block's time and slot.
- */
-export async function resolveNetwork(
-  env: PaydayEnv,
-  provider: ChainProvider,
-): Promise<NetworkInput> {
-  if (env.provider.kind !== "yaci") return env.network;
+/** The one line every command prints first, e.g. "network: preprod via Blockfrost". */
+export const networkLine = (env: Pick<PaydayEnv, "target" | "via">) => `network: ${env.target} via ${env.via}`;
 
-  let slotLengthMs = 1000;
-  let epochLength = 432000;
-  let magic: number | undefined;
-  try {
-    const genesis = await provider.get("genesis");
-    if (Number(genesis?.slot_length) > 0) slotLengthMs = Number(genesis.slot_length) * 1000;
-    if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
-    if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
-  } catch {
-    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
-  }
-  const block = await provider.get("blocks/latest");
-  const slot = Number(block?.slot);
-  const time = Number(block?.time);
-  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
-    throw new Error("The devnet returned no latest block to derive its slot timing");
-  }
-  return customNetwork({
-    name: "devnet",
-    magic,
-    systemStart: time * 1000 - slot * slotLengthMs,
-    slotLengthMs,
-    epochLength,
-  });
+/**
+ * The chain provider for the environment's target. On preprod it is checked
+ * to really serve preprod (network magic 1) before anything is built.
+ */
+export async function connect(env: PaydayEnv): Promise<ChainProvider> {
+  const provider = providerFor(env.target);
+  if (env.target === "preprod") await assertPreprod(provider);
+  return provider;
+}
+
+/** The network to build for: preprod by name, a devnet with its own slot clock. */
+export function resolveNetwork(env: Pick<PaydayEnv, "target">, provider: ChainProvider): Promise<NetworkInput> {
+  return networkFor(env.target, provider);
 }
 
 // Where deployments are recorded: off-chain/deployments/<network>.json. Public
@@ -232,7 +219,7 @@ export async function walletFromEnv(env: PaydayEnv, provider: ChainProvider): Pr
  */
 export async function createPaydayFromEnv(options: { env: PaydayEnv; deployment: Deployment }) {
   const { env, deployment } = options;
-  const provider = createProvider(env.provider);
+  const provider = await connect(env);
   const wallet = await walletFromEnv(env, provider);
   const contract = new PaydayContract({
     provider,

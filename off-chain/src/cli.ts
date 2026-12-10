@@ -1,5 +1,5 @@
 import { hasBundledBlueprint } from "./blueprint.js";
-import { createProvider, loadEnv, readDeployment, resolveNetwork, walletFromEnv, writeDeployment } from "./node.js";
+import { connect, loadEnv, networkLine, parseTarget, readDeployment, resolveNetwork, waitForTx, walletFromEnv, writeDeployment, type ChainProvider, type PaydayEnv, type Target } from "./node.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,33 +9,38 @@ import { resolveScripts, type Deployment } from "./payday/scripts.js";
 import { TxBuilder } from "@meshsdk/core";
 
 // Payday operator commands. Reads ../.env (connection) and .env.local / .env
-// (MNEMONIC: the deploying wallet). Prints public facts only, never keys.
+// (MNEMONIC or PAYDAY_DEPLOY_SKEY: the signing wallet). Prints public facts
+// only, never keys. Runs on preprod; add --network devnet for a local devnet.
+// Every command first prints one line naming where it goes, e.g.
+// "network: preprod via Blockfrost".
 //
 //   npm start                              status
 //   npx tsx src/cli.ts deploy <feeBps> <feeAddress>   fee settings + reference script
 //   npx tsx src/cli.ts mint-pdusd <whole dollars> [toAddress]
 //   npx tsx src/cli.ts pots                 list pots
 
-function requireEnv() {
-  if (!hasBundledBlueprint()) throw new Error("No blueprint bundled. Build on-chain first: just -f ../on-chain/Justfile build");
-  const env = loadEnv();
+let target: Target = "preprod";
+
+function requireEnv(): PaydayEnv {
+  const env = loadEnv(target);
+  if (!env.ok && env.conflict) throw new Error(env.conflict);
   if (!env.ok) throw new Error(`Missing configuration: ${env.missing.join(", ")}. See ../.env.example.`);
+  console.log(networkLine(env.env));
+  if (!hasBundledBlueprint()) throw new Error("No blueprint bundled. Build on-chain first: just -f ../on-chain/Justfile build");
   return env.env;
 }
 
-const networkName = (env: ReturnType<typeof requireEnv>) => (env.provider.kind === "yaci" ? "devnet" : env.network);
-
 async function wire() {
   const env = requireEnv();
-  const provider = createProvider(env.provider);
+  const provider = await connect(env);
   const wallet = await walletFromEnv(env, provider);
   const network = await resolveNetwork(env, provider);
-  return { env, provider, wallet, network, name: networkName(env) };
+  return { env, provider, wallet, network, name: env.target };
 }
 
-async function confirm(built: { txHash: string; awaitInclusion: (o?: object) => Promise<unknown> }) {
+async function confirm(built: { txHash: string; awaitInclusion: (o?: { timeoutMs?: number }) => Promise<unknown> }, provider: ChainProvider) {
   console.log(`  submitted ${built.txHash}; waiting for it to land…`);
-  await built.awaitInclusion();
+  await waitForTx(built, provider);
 }
 
 async function deploy(feeBps: string, feeAddress: string) {
@@ -47,7 +52,7 @@ async function deploy(feeBps: string, feeAddress: string) {
     });
     await built.sign();
     await built.submit();
-    await confirm(built);
+    await confirm(built, provider);
     dep = deployment;
     writeDeployment(dep);
     console.log("Fee settings deployed.");
@@ -57,7 +62,7 @@ async function deploy(feeBps: string, feeAddress: string) {
     const built = await c.publishReferenceScript();
     await built.sign();
     await built.submit();
-    await confirm(built);
+    await confirm(built, provider);
     dep = { ...dep, paydayRef: { txHash: built.txHash, outputIndex: 0 } };
     writeDeployment(dep);
     console.log("Payday reference script published.");
@@ -70,12 +75,11 @@ const pdusdPath = (name: string) => resolve(dirname(fileURLToPath(import.meta.ur
 
 async function mintPdusd(dollars: string, to?: string) {
   const { provider, wallet, network, name } = await wire();
-  if (name === "mainnet") throw new Error("The test dollar is for test networks only. Mainnet pays in USDCx.");
   const builder = new TxBuilder({ network, provider });
   const res = await mintTestDollar(builder, wallet, BigInt(dollars) * 1_000_000n, to);
   await res.built.sign();
   await res.built.submit();
-  await confirm(res.built);
+  await confirm(res.built, provider);
   const p = pdusdPath(name);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, JSON.stringify({ label: "pdUSD (Payday test dollar)", unit: res.unit, policyId: res.policyId, assetNameHex: res.name, issuerKeyHash: res.issuerKeyHash, mintTx: res.built.txHash }, null, 2) + "\n");
@@ -103,26 +107,36 @@ function printDeployment(dep: Deployment) {
 }
 
 async function status() {
-  console.log(hasBundledBlueprint() ? "Blueprint bundled." : "No blueprint bundled: just -f ../on-chain/Justfile build");
-  const env = loadEnv();
+  const env = loadEnv(target);
+  if (!env.ok && env.conflict) throw new Error(env.conflict);
   if (!env.ok) {
+    console.log(`network: ${target} (not reachable yet)`);
+    console.log(hasBundledBlueprint() ? "Blueprint bundled." : "No blueprint bundled: just -f ../on-chain/Justfile build");
     console.log("To submit transactions, set (see ../.env.example):");
     for (const k of env.missing) console.log(`  - ${k}`);
     return;
   }
-  const name = networkName(env.env);
+  console.log(networkLine(env.env));
+  console.log(hasBundledBlueprint() ? "Blueprint bundled." : "No blueprint bundled: just -f ../on-chain/Justfile build");
+  const name = env.env.target;
   const dep = readDeployment(name);
   console.log(`Network: ${name}. Deployment: ${dep ? "recorded" : "none yet (run deploy)"}.`);
   if (dep) printDeployment(dep);
 }
 
-const [cmd, ...args] = process.argv.slice(2);
-const run: Record<string, () => Promise<void>> = {
-  deploy: () => deploy(args[0] ?? "100", args[1] ?? ""),
-  "mint-pdusd": () => mintPdusd(args[0] ?? "100000", args[1]),
-  pots,
-};
-(run[cmd ?? ""] ?? status)().catch((e) => {
+async function main() {
+  const parsed = parseTarget(process.argv.slice(2));
+  target = parsed.target;
+  const [cmd, ...args] = parsed.rest;
+  const run: Record<string, () => Promise<void>> = {
+    deploy: () => deploy(args[0] ?? "100", args[1] ?? ""),
+    "mint-pdusd": () => mintPdusd(args[0] ?? "100000", args[1]),
+    pots,
+  };
+  await (run[cmd ?? ""] ?? status)();
+}
+
+main().catch((e) => {
   console.error(`✗ ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
 });

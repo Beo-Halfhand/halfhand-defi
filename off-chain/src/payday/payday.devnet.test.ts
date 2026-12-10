@@ -5,6 +5,7 @@ import { MeshWallet, YaciProvider, type BuiltTx, type NetworkInput } from "@mesh
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "../blueprint.js";
+import { createProvider } from "../chain.js";
 import { resolveNetwork } from "../node.js";
 import { keyHashOf, PaydayContract } from "./contract.js";
 import { payments } from "./history.js";
@@ -17,15 +18,21 @@ import type { Deployment, LaunchRecord } from "./scripts.js";
 // Plus the gates: a stranger can't claim, and a one-signature team action on a
 // 2-of-3 team is refused.
 //
-// Runs only when a devnet is up (INDEXER_URL in ../.env, written by
-// `just -f ../devnet/Justfile dev`) and the blueprint is bundled; else skips.
+// Runs only when asked for by name: PAYDAY_TEST_DEVNET=1 (`just test-devnet`,
+// or devnet/scripts/devnet-test.sh). An INDEXER_URL in ../.env alone never
+// turns it on. Once asked for, a missing devnet or blueprint is a failure, not
+// a skip. The devnet's address is INDEXER_URL when set, else Yaci DevKit's
+// own (what `just -f ../devnet/Justfile dev` writes).
 
-for (const path of ["../.env", ".env.local", ".env"]) {
-  if (existsSync(path)) loadDotenv({ path, override: false });
+const canRun = (process.env.PAYDAY_TEST_DEVNET ?? "").trim() === "1";
+if (canRun) {
+  for (const path of ["../.env", ".env.local", ".env"]) {
+    if (existsSync(path)) loadDotenv({ path, override: false });
+  }
+  if (!(process.env.INDEXER_URL ?? "").trim()) process.env.INDEXER_URL = "http://localhost:8080/api/v1/";
+  if (!(process.env.YACI_ADMIN_URL ?? "").trim()) process.env.YACI_ADMIN_URL = "http://localhost:10000";
+  if (!hasBundledBlueprint()) throw new Error("PAYDAY_TEST_DEVNET=1 but no blueprint is bundled: build on-chain first.");
 }
-const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
-const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
-const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DOLLAR = 1_000_000n;
@@ -49,7 +56,8 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
 }
 
 (canRun ? describe : describe.skip)("Payday on a Yaci devnet", () => {
-  const provider = new YaciProvider(indexerUrl, adminUrl);
+  // Built only when asked for: a skipped suite still runs this body.
+  const provider = canRun ? (createProvider("devnet") as YaciProvider) : (undefined as never);
   let network: NetworkInput;
   const w: Record<"a" | "b" | "c" | "payee" | "fees" | "stranger", MeshWallet> = {} as never;
   const addr: Record<string, string> = {};
@@ -110,7 +118,7 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     for (const k of ["a", "b", "c", "payee", "stranger"])
       await poll(() => provider.fetchAddressUTxOs(addr[k]), (u) => u.length >= 2);
     network = await resolveNetwork(
-      { network: "preprod", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [] },
+      { target: "devnet" },
       provider,
     );
   }, 300_000);
