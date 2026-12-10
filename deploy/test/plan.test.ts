@@ -1,11 +1,11 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 
 import { deserializeAddress, pubKeyAddress, serializeAddressObj, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { feeSettings, keyAddress, MAX_FEE_DELAY_MS, parseArgs, readSigningKey } from "../src/args.js";
+import { feeSettings, keyAddress, keyFilePath, MAX_FEE_DELAY_MS, parseArgs, readSigningKey } from "../src/args.js";
 import { planLaunch } from "../src/launch.js";
 import {
   ADA,
@@ -104,6 +104,14 @@ describe("command line and .env checks", () => {
     expect(a.startsWith("addr_test1v")).toBe(true);
     expect(d.stakeCredentialHash).toBe("");
     expect(d.pubKeyHash).toMatch(/^[0-9a-f]{56}$/);
+  });
+  it("takes the key file only by absolute path (or ~/), so every component reads the same file", () => {
+    expect(() => keyFilePath("payment.skey")).toThrow(/absolute path/);
+    expect(() => keyFilePath("./keys/payment.skey")).toThrow(/absolute path/);
+    expect(() => keyFilePath("../payment.skey")).toThrow(/absolute path/);
+    expect(keyFilePath("/keys/payment.skey")).toBe("/keys/payment.skey");
+    expect(keyFilePath("~/keys/payment.skey")).toBe(join(homedir(), "keys/payment.skey"));
+    expect(() => readSigningKey("payment.skey")).toThrow(/absolute path/);
   });
   it("reads only a normal cardano-cli payment key, and never echoes it", () => {
     const dir = mkdtempSync(join(tmpdir(), "payday-key-"));

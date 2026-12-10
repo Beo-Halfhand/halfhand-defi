@@ -1,6 +1,8 @@
 // Command line and .env inputs of the deploy, checked before anything is
 // built. Kept apart from deploy.ts so they can be unit-tested.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 import { MeshWallet, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 
@@ -58,8 +60,23 @@ export function feeSettings(deployerAddress: string, env: Env = process.env) {
   return { fee: { feeBps: bps, feeAddress }, applyDelayMs: delay };
 }
 
+/**
+ * The key file's path: absolute, or starting with ~/ (your home folder).
+ * A relative path is refused: the deploy and off-chain run from different
+ * folders, so it would name a different file in each.
+ */
+export function keyFilePath(given: string): string {
+  const p = given.trim();
+  const expanded = p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p;
+  if (!isAbsolute(expanded)) {
+    throw new Error("PAYDAY_DEPLOY_SKEY must be an absolute path (or start with ~/), so every command reads the same file.");
+  }
+  return expanded;
+}
+
 /** Read the signing key file. Only its `cborHex` is used; nothing of it is printed. */
-export function readSigningKey(path: string): string {
+export function readSigningKey(given: string): string {
+  const path = keyFilePath(given);
   if (!existsSync(path)) throw new Error("PAYDAY_DEPLOY_SKEY does not point at a file.");
   let cborHex: unknown;
   try {

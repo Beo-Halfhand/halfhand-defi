@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { config as loadDotenv } from "dotenv";
@@ -161,8 +162,23 @@ export function readLaunchRecord(target: Target): LaunchRecord | null {
   return existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as LaunchRecord) : null;
 }
 
+/**
+ * The key file's path: absolute, or starting with ~/ (your home folder).
+ * A relative path is refused: the deploy and off-chain run from different
+ * folders, so it would name a different file in each.
+ */
+export function keyFilePath(given: string): string {
+  const p = given.trim();
+  const expanded = p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p;
+  if (!isAbsolute(expanded)) {
+    throw new Error("PAYDAY_DEPLOY_SKEY must be an absolute path (or start with ~/), so every command reads the same file.");
+  }
+  return expanded;
+}
+
 /** Read a cardano-cli payment signing key file; only its cborHex is used, never printed. */
-function readSigningKey(path: string): string {
+function readSigningKey(given: string): string {
+  const path = keyFilePath(given);
   if (!existsSync(path)) throw new Error("PAYDAY_DEPLOY_SKEY does not point at a file.");
   const cborHex = (JSON.parse(readFileSync(path, "utf-8")) as { cborHex?: unknown }).cborHex;
   if (typeof cborHex !== "string" || !/^5820[0-9a-fA-F]{64}$/.test(cborHex))
@@ -200,7 +216,7 @@ export async function walletFromEnv(env: PaydayEnv, provider: ChainProvider): Pr
   const options = { networkId: env.networkId, fetcher: provider, submitter: provider };
   const wallet = env.mnemonic.length
     ? new MeshWallet({ ...options, key: { type: "mnemonic", words: env.mnemonic } })
-    : new KeyFileWallet({ ...options, key: { type: "cli", payment: readSigningKey(resolve(here, "..", "..", env.skeyPath!)) } });
+    : new KeyFileWallet({ ...options, key: { type: "cli", payment: readSigningKey(env.skeyPath!) } });
   await wallet.init();
   return wallet;
 }

@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { deserializeAddress, MeshWallet } from "@meshsdk/core";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { type ChainProvider, walletFromEnv } from "./node.js";
+import { type ChainProvider, keyFilePath, walletFromEnv } from "./node.js";
 
 // RFC 8032 test vector 1 secret key; public, never a real wallet.
 const SKEY_CBOR = "5820" + "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
@@ -31,7 +31,7 @@ describe("PAYDAY_DEPLOY_SKEY wallet", () => {
   it("uses the key's plain address, as cardano-cli builds it (no stake part)", async () => {
     const { provider, asked } = recordingProvider();
     const wallet = await walletFromEnv(
-      { network: "preprod", networkId: 0, provider: { kind: "blockfrost", url: "http://unused" }, mnemonic: [], skeyPath },
+      { target: "preprod", networkId: 0, via: "test", mnemonic: [], skeyPath },
       provider,
     );
 
@@ -54,5 +54,21 @@ describe("PAYDAY_DEPLOY_SKEY wallet", () => {
     expect(await wallet.getUsedAddresses()).toEqual([address]);
     expect(asked.length).toBeGreaterThan(0);
     expect(new Set(asked)).toEqual(new Set([address]));
+  });
+});
+
+describe("PAYDAY_DEPLOY_SKEY path", () => {
+  it("is taken only as an absolute path (or ~/), so every component reads the same file", async () => {
+    expect(() => keyFilePath("payment.skey")).toThrow(/absolute path/);
+    expect(() => keyFilePath("./keys/payment.skey")).toThrow(/absolute path/);
+    expect(keyFilePath("/keys/payment.skey")).toBe("/keys/payment.skey");
+    expect(keyFilePath("~/keys/payment.skey")).toBe(join(homedir(), "keys/payment.skey"));
+    const { provider } = recordingProvider();
+    await expect(
+      walletFromEnv(
+        { target: "preprod", networkId: 0, via: "test", mnemonic: [], skeyPath: "payment.skey" },
+        provider,
+      ),
+    ).rejects.toThrow(/absolute path/);
   });
 });
