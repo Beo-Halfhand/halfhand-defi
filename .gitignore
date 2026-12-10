@@ -29,3 +29,10 @@ CLAUDE.md
 AGENTS.md
 notes/
 .env
+
+# local devnet + build output
+devnet/logs/
+devnet/.yaci-devnet.log
+devnet/yaci-cli.history
+on-chain/plutus.json
+blueprint/plutus.json
