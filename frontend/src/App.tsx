@@ -3,26 +3,27 @@ import { BrowserWallet } from "@meshsdk/core";
 
 import { chainSource, providerIsPreprod } from "./lib/chain";
 import { plainError } from "./lib/errors";
-import { ada, addressUrl, FAUCET_URL, short } from "./lib/format";
-import { contractsReady } from "./lib/payday";
+import { FAUCET_URL } from "./lib/format";
+import { demoMode, paymentsLive } from "./lib/payday";
+import { money, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, type WalletInfo } from "./lib/wallet";
-import Activity from "./screens/Activity";
-import PayeeScreen from "./screens/Payee";
-import Team from "./screens/Team";
-import { Notice } from "./ui";
+import History from "./screens/Activity";
+import MyPayScreen from "./screens/Payee";
+import PayrollScreen from "./screens/Team";
+import { Details, Notice } from "./ui";
 
-type Tab = "team" | "payee" | "activity";
+type Tab = "payroll" | "pay" | "history";
 const TABS: { id: Tab; label: string }[] = [
-  { id: "team", label: "Team" },
-  { id: "payee", label: "Payee" },
-  { id: "activity", label: "Activity" },
+  { id: "payroll", label: "Payroll" },
+  { id: "pay", label: "My pay" },
+  { id: "history", label: "Payment history" },
 ];
 
 export type Connected = { wallet: BrowserWallet; name: string; address: string; lovelace: bigint };
 
 const tabFromHash = (): Tab => {
   const h = location.hash.replace("#", "") as Tab;
-  return TABS.some((t) => t.id === h) ? h : "team";
+  return TABS.some((t) => t.id === h) ? h : "payroll";
 };
 
 export default function App() {
@@ -38,17 +39,23 @@ export default function App() {
     window.addEventListener("hashchange", onHash);
     // Wallet extensions inject window.cardano a moment after load.
     const t = setTimeout(() => setWallets(installedWallets()), 300);
-    if (chainSource !== "none")
-      providerIsPreprod().then(setProviderOk).catch(() => setProviderOk(false));
-    return () => { window.removeEventListener("hashchange", onHash); clearTimeout(t); };
+    if (chainSource !== "none") providerIsPreprod().then(setProviderOk).catch(() => setProviderOk(false));
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      clearTimeout(t);
+    };
   }, []);
 
   async function connect(w: WalletInfo) {
-    setConnecting(w.id); setError(null);
+    setConnecting(w.id);
+    setError(null);
     try {
       const wallet = await BrowserWallet.enable(w.id);
       const verdict = await checkPreprod(wallet);
-      if (!verdict.ok) { setError(verdict.reason); return; }
+      if (!verdict.ok) {
+        setError(verdict.reason);
+        return;
+      }
       const address = await wallet.getChangeAddress();
       const lovelace = BigInt(await wallet.getLovelace());
       setConn({ wallet, name: w.name, address, lovelace });
@@ -59,56 +66,57 @@ export default function App() {
     }
   }
 
-  function go(t: Tab) { location.hash = t; setTab(t); }
+  function go(t: Tab) {
+    location.hash = t;
+    setTab(t);
+  }
 
   return (
     <div className="app">
       <header className="top">
         <div className="brand">
-          <span className="logo" aria-hidden>₳</span>
+          <span className="logo" aria-hidden>P</span>
           <div>
             <strong>Payday</strong>
-            <span className="tagline">Team treasury and payroll</span>
+            <span className="tagline">Payroll your team can check</span>
           </div>
         </div>
-        <span className="badge">Preprod</span>
+        <span className="badge" title="Cardano Preprod test network. Test money only.">Test mode</span>
       </header>
 
       <main className="main">
         {chainSource === "none" && (
           <Notice tone="error">
-            No chain provider key found. Put a <code>DEMETER_API_KEY</code> (or a <code>BLOCKFROST_PROJECT_ID</code>) in
-            the project's <code>.env</code>, then restart <code>just frontend</code>.
+            Setup needed: this server has no connection to the network. Put a <code>DEMETER_API_KEY</code> (or a{" "}
+            <code>BLOCKFROST_PROJECT_ID</code>) in the project's <code>.env</code>, then restart <code>just frontend</code>.
           </Notice>
         )}
         {providerOk === false && (
           <Notice tone="error">
-            The chain provider didn't answer as Preprod. Check the key in <code>.env</code> is a Preprod key, then restart <code>just frontend</code>.
+            Setup needed: the network connection isn't the Preprod test network. Check the key in <code>.env</code>, then restart <code>just frontend</code>.
           </Notice>
         )}
-        {!contractsReady && (
-          <Notice tone="info">Preview: Payday's contracts aren't on Preprod yet, so actions explain themselves instead of sending.</Notice>
+        {demoMode && <Notice tone="warn">Example data. These people and payments aren't real.</Notice>}
+        {!paymentsLive && !demoMode && (
+          <Notice tone="info">Payments aren't switched on yet. You can try every screen; nothing is sent.</Notice>
         )}
 
         <section className="card wallet-card">
           {conn ? (
             <div className="wallet-row">
               <div className="wallet-meta">
-                <span className="muted">Connected with {conn.name}</span>
-                <a className="mono addr" href={addressUrl(conn.address)} target="_blank" rel="noreferrer" title={conn.address}>
-                  {short(conn.address, 14, 8)}
-                </a>
+                <strong>Wallet connected</strong>
+                <span className="muted small">{conn.name} · {money(conn.lovelace, tokenById("ada"))}</span>
               </div>
-              <div className="wallet-bal">
-                <span className="muted">Balance</span>
-                <strong>{ada(conn.lovelace)}</strong>
-              </div>
-              <button className="btn btn-ghost" onClick={() => setConn(null)}>Disconnect</button>
+              <button className="btn btn-ghost btn-small" onClick={() => setConn(null)}>Disconnect</button>
+              <Details rows={[["Your wallet address", conn.address]]} />
             </div>
           ) : (
             <>
-              <h2>Connect a wallet</h2>
-              <p className="muted">Use a Preprod wallet. Payday never sees your keys; your wallet signs every transaction.</p>
+              <h2>Connect your wallet to pay or get paid</h2>
+              <p className="muted small">
+                First time? A wallet is a free app that holds your money and asks you before anything is paid. Lace and Eternl both work.
+              </p>
               {wallets.length > 0 ? (
                 <div className="wallet-list">
                   {wallets.map((w) => (
@@ -120,15 +128,18 @@ export default function App() {
                 </div>
               ) : (
                 <p>
-                  No Cardano wallet found in this browser. Install{" "}
+                  No wallet found in this browser. Get{" "}
                   {INSTALL_LINKS.map((l, i) => (
-                    <span key={l.name}>{i > 0 && " or "}<a href={l.url} target="_blank" rel="noreferrer">{l.name}</a></span>
+                    <span key={l.name}>
+                      {i > 0 && " or "}
+                      <a href={l.url} target="_blank" rel="noreferrer">{l.name}</a>
+                    </span>
                   ))}
-                  , switch it to Preprod, then reload this page.
+                  , set it to the Preprod test network, then reload this page.
                 </p>
               )}
               <p className="muted small">
-                Need test ADA? <a href={FAUCET_URL} target="_blank" rel="noreferrer">Preprod faucet</a>.
+                Payday is in test mode: it uses free test money. <a href={FAUCET_URL} target="_blank" rel="noreferrer">Get some here</a>.
               </p>
             </>
           )}
@@ -143,14 +154,12 @@ export default function App() {
           ))}
         </nav>
 
-        {tab === "team" && <Team conn={conn} />}
-        {tab === "payee" && <PayeeScreen conn={conn} />}
-        {tab === "activity" && <Activity />}
+        {tab === "payroll" && <PayrollScreen conn={conn} />}
+        {tab === "pay" && <MyPayScreen conn={conn} />}
+        {tab === "history" && <History />}
       </main>
 
-      <footer className="foot muted small">
-        Runs on Cardano Preprod. Test ADA only, no real value.
-      </footer>
+      <footer className="foot muted small">Test mode on Cardano Preprod. No real money moves.</footer>
     </div>
   );
 }

@@ -1,155 +1,254 @@
-import { useState } from "react";
+// "Payroll": set up a payroll, add people, fund it. The team's screen.
+import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
-import { isPreprodAddress, toLovelace } from "../lib/format";
-import { payday } from "../lib/payday";
-import { Field, useAction } from "../ui";
+import { isPreprodAddress } from "../lib/format";
+import { displayName, rememberName } from "../lib/people";
+import { payday, type Payroll } from "../lib/payday";
+import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
+import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
+import { Choice, Details, Field, useAction } from "../ui";
 
-const needWallet = "Connect a wallet first.";
+const needWallet = "Connect your wallet first.";
 
-function CreateTreasury({ conn }: { conn: Connected | null }) {
+function SetUp({ conn, token, setToken }: { conn: Connected | null; token: Token; setToken: (t: Token) => void }) {
   const [name, setName] = useState("");
-  const [signers, setSigners] = useState("");
-  const [quorum, setQuorum] = useState("1");
+  const [approvers, setApprovers] = useState("");
+  const [needed, setNeeded] = useState("1");
   const [touched, setTouched] = useState(false);
-  const { busy, run, result } = useAction();
+  const { busy, run, result } = useAction("Payroll created.");
 
-  const list = signers.split(/[\s,]+/).filter(Boolean);
-  const badSigner = list.find((a) => !isPreprodAddress(a));
-  const q = Number(quorum);
+  const list = approvers.split(/[\s,]+/).filter(Boolean);
+  const bad = list.find((a) => !isPreprodAddress(a));
+  const n = Number(needed);
+  const max = Math.max(list.length, 1);
   const errors = {
-    name: name.trim() ? null : "Give the treasury a name.",
-    signers: list.length === 0 ? "Add at least one signer address." : badSigner ? `Not a Preprod address: ${badSigner.slice(0, 24)}…` : null,
-    quorum: Number.isInteger(q) && q >= 1 && q <= Math.max(list.length, 1) ? null : `Quorum must be between 1 and ${Math.max(list.length, 1)}.`,
+    name: name.trim() ? null : "Give your payroll a name, like your team or company.",
+    approvers: list.length === 0 ? "Add at least one person who approves changes (you can add yourself)." : bad ? "One of these isn't a wallet address on the test network. They start with addr_test1." : null,
+    needed: Number.isInteger(n) && n >= 1 && n <= max ? null : `Pick a number from 1 to ${max}.`,
   };
-  const valid = !errors.name && !errors.signers && !errors.quorum;
+  const valid = !errors.name && !errors.approvers && !errors.needed;
 
   return (
     <section className="card">
-      <h2>Create a treasury</h2>
-      <p className="muted">Signers approve changes to payroll. Quorum is how many of them must sign.</p>
+      <h2>Set up payroll</h2>
+      <p className="muted">One-time setup. Your team's money sits in the payroll account until people claim their pay.</p>
       <form
         onSubmit={(e) => {
-          e.preventDefault(); setTouched(true);
+          e.preventDefault();
+          setTouched(true);
           if (!valid) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
-            return payday.createTreasury(conn.wallet, { name: name.trim(), signers: list, quorum: q });
+            return payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n });
+          });
+        }}
+      >
+        <Field label="Payroll name" error={touched ? errors.name : null}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Studio payroll" maxLength={40} />
+        </Field>
+        <div className="field">
+          <span className="field-label">Pay people in</span>
+          <Choice
+            name="token"
+            value={token.id}
+            options={TOKENS.map((t) => ({ id: t.id, label: t.label, hint: t.blurb }))}
+            onChange={(id) => setToken(tokenById(id))}
+          />
+        </div>
+        <Field label="Who approves changes" hint="Wallet addresses, one per line. Adding or removing people and moving money out needs their OK." error={touched ? errors.approvers : null}>
+          <textarea rows={3} value={approvers} onChange={(e) => setApprovers(e.target.value)} placeholder="addr_test1…" spellCheck={false} />
+        </Field>
+        {conn && !list.includes(conn.address) && (
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => setApprovers((a) => (a.trim() ? a.trim() + "\n" : "") + conn.address)}>
+            + Add me
+          </button>
+        )}
+        <Field label={`Approvals needed (of ${list.length || 1})`} hint="How many of them must OK a change." error={touched ? errors.needed : null}>
+          <input className="input-short" inputMode="numeric" value={needed} onChange={(e) => setNeeded(e.target.value)} />
+        </Field>
+        <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : "Create payroll"}</button>
+      </form>
+      {result}
+    </section>
+  );
+}
+
+function People({ payroll }: { payroll: Payroll }) {
+  if (payroll.people.length === 0) return <p className="muted">No one on payroll yet. Add your first person below.</p>;
+  return (
+    <ul className="people">
+      {payroll.people.map((p) => {
+        const next = nextPayday(p.start, p.periodMs, Date.now(), p.end);
+        return (
+          <li key={p.address}>
+            <div className="person-main">
+              <strong>{displayName(p.address, p.name)}</strong>
+              <span>
+                {money(p.amount, payroll.token)} {cadence(p.start, p.periodMs)}
+              </span>
+            </div>
+            <div className="person-sub muted small">
+              {next ? `Next payday ${dateShort(next)}` : "Pay stopped"} · {money(p.paid, payroll.token)} paid so far
+            </div>
+            <Details rows={[["Wallet", p.address]]} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function AddPerson({ conn, token }: { conn: Connected | null; token: Token }) {
+  const [name, setName] = useState("");
+  const [address, setAddress] = useState("");
+  const [amount, setAmount] = useState("");
+  const [freq, setFreq] = useState<Frequency>("weekly");
+  const [start, setStart] = useState(today);
+  const [touched, setTouched] = useState(false);
+  const { busy, run, result } = useAction("Added.");
+
+  const value = parseMoney(amount, token);
+  const startMs = start ? dayStart(start) : NaN;
+  const errors = {
+    name: name.trim() ? null : "Who are you paying?",
+    address: isPreprodAddress(address) ? null : "Paste their wallet address. Ask them for it; it starts with addr_test1.",
+    amount: value ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : "Enter an amount in ADA, like 250.",
+    start: start && start >= today() ? null : "Pick today or a later date.",
+  };
+  const valid = Object.values(errors).every((x) => !x);
+  const first = Number.isFinite(startMs) ? startMs + periodMs(freq) : NaN;
+  const who = name.trim() || "this person";
+
+  return (
+    <section className="card">
+      <h2>Add a person</h2>
+      <p className="muted">They get paid on schedule and claim it from their own wallet, whenever they like.</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          setTouched(true);
+          if (!valid) return;
+          run(async () => {
+            if (!conn) throw new Error(needWallet);
+            rememberName(address.trim(), name);
+            return payday.addPerson(conn.wallet, { address: address.trim(), name: name.trim(), amount: value!, periodMs: periodMs(freq), start: startMs });
           });
         }}
       >
         <Field label="Name" error={touched ? errors.name : null}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme payroll" maxLength={40} />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Mary Okafor" maxLength={60} autoComplete="off" />
         </Field>
-        <Field label="Signer addresses" hint="One per line. Include your own." error={touched ? errors.signers : null}>
-          <textarea rows={3} value={signers} onChange={(e) => setSigners(e.target.value)} placeholder="addr_test1…" spellCheck={false} />
+        <Field label="Their wallet address" error={touched ? errors.address : null}>
+          <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
         </Field>
-        <Field label="Quorum" error={touched ? errors.quorum : null}>
-          <input inputMode="numeric" value={quorum} onChange={(e) => setQuorum(e.target.value)} />
-        </Field>
-        {conn && list.length === 0 && (
-          <button type="button" className="btn btn-ghost" onClick={() => setSigners(conn.address)}>Use my address</button>
-        )}
-        <button className="btn btn-primary" disabled={busy}>{busy ? "Waiting for wallet…" : "Create treasury"}</button>
-      </form>
-      {result}
-    </section>
-  );
-}
-
-function AddPayee({ conn }: { conn: Connected | null }) {
-  const [address, setAddress] = useState("");
-  const [amount, setAmount] = useState("");
-  const [period, setPeriod] = useState("30");
-  const [start, setStart] = useState(() => new Date().toISOString().slice(0, 10));
-  const [touched, setTouched] = useState(false);
-  const { busy, run, result } = useAction();
-
-  const lovelace = toLovelace(amount);
-  const days = Number(period);
-  const errors = {
-    address: isPreprodAddress(address) ? null : "Enter the payee's Preprod address (starts with addr_test1).",
-    amount: lovelace ? null : "Enter an amount in ADA, like 250 or 12.5.",
-    period: Number.isInteger(days) && days >= 1 && days <= 366 ? null : "Period is a whole number of days, 1 to 366.",
-    start: start ? null : "Pick a start date.",
-  };
-  const valid = Object.values(errors).every((x) => !x);
-
-  return (
-    <section className="card">
-      <h2>Add a payee</h2>
-      <p className="muted">They earn a fixed amount each period from the start date and claim it themselves.</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault(); setTouched(true);
-          if (!valid) return;
-          run(async () => {
-            if (!conn) throw new Error(needWallet);
-            return payday.addPayee(conn.wallet, {
-              address: address.trim(), amountPerPeriod: lovelace!, periodDays: days, start: new Date(start).getTime(),
-            });
-          });
-        }}
-      >
-        <Field label="Payee address" error={touched ? errors.address : null}>
-          <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="addr_test1…" spellCheck={false} />
-        </Field>
-        <div className="row">
-          <Field label="ADA per period" error={touched ? errors.amount : null}>
-            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="250" />
-          </Field>
-          <Field label="Period (days)" error={touched ? errors.period : null}>
-            <input inputMode="numeric" value={period} onChange={(e) => setPeriod(e.target.value)} />
+        <div className="row row-2">
+          <Field label="Amount each payday" error={touched ? errors.amount : null}>
+            <div className="money-input">
+              {token.dollars && <span aria-hidden>$</span>}
+              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "500.00" : "250"} />
+              {!token.dollars && <span aria-hidden>ADA</span>}
+            </div>
           </Field>
           <Field label="Starts" error={touched ? errors.start : null}>
-            <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+            <input type="date" value={start} min={today()} onChange={(e) => setStart(e.target.value)} />
           </Field>
         </div>
-        <button className="btn btn-primary" disabled={busy}>{busy ? "Waiting for wallet…" : "Add payee"}</button>
+        <div className="field">
+          <span className="field-label">How often</span>
+          <Choice name="freq" value={freq} options={FREQUENCIES.map((f) => ({ id: f.id, label: f.label }))} onChange={setFreq} />
+        </div>
+        {value !== null && Number.isFinite(first) && (
+          <p className="sentence">
+            Pay <strong>{who}</strong> <strong>{money(value, token)}</strong> {cadence(first, periodMs(freq))}. First payday {dateShort(first)}.
+          </p>
+        )}
+        <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : `Add ${name.trim() ? name.trim().split(" ")[0] : "person"}`}</button>
       </form>
       {result}
     </section>
   );
 }
 
-function TopUp({ conn }: { conn: Connected | null }) {
+function Fund({ conn, payroll, token }: { conn: Connected | null; payroll: Payroll | null; token: Token }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
-  const { busy, run, result } = useAction();
-  const lovelace = toLovelace(amount);
-  const err = lovelace ? null : "Enter an amount in ADA, like 1000.";
+  const { busy, run, result } = useAction("Payroll funded.");
+  const value = parseMoney(amount, token);
+  const err = value ? null : "Enter an amount, like 1000.";
+
+  // Rough runway: balance divided by what the payroll pays per week.
+  let runway: string | null = null;
+  if (payroll && payroll.people.length > 0) {
+    const perWeek = payroll.people.reduce((s, p) => s + (p.amount * 604_800_000n) / BigInt(p.periodMs), 0n);
+    if (perWeek > 0n) {
+      const weeks = Number(payroll.balance / perWeek);
+      runway = weeks < 1 ? "Less than a week of pay left. Add funds soon." : `Enough for about ${weeks} week${weeks === 1 ? "" : "s"} of pay.`;
+    }
+  }
 
   return (
     <section className="card">
-      <h2>Top up</h2>
-      <p className="muted">Add ADA to the treasury so payees can claim.</p>
+      <h2>Fund payroll</h2>
+      {payroll ? (
+        <p>
+          Balance <strong>{money(payroll.balance, payroll.token)}</strong>. <span className="muted">{runway}</span>
+        </p>
+      ) : (
+        <p className="muted">Add money so people can claim their pay.</p>
+      )}
       <form
         className="inline-form"
         onSubmit={(e) => {
-          e.preventDefault(); setTouched(true);
+          e.preventDefault();
+          setTouched(true);
           if (err) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
-            return payday.topUp(conn.wallet, lovelace!);
+            return payday.fund(conn.wallet, value!);
           });
         }}
       >
-        <Field label="Amount (ADA)" error={touched ? err : null}>
-          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1000" />
+        <Field label="Amount" error={touched ? err : null}>
+          <div className="money-input">
+            {token.dollars && <span aria-hidden>$</span>}
+            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1,000" />
+            {!token.dollars && <span aria-hidden>ADA</span>}
+          </div>
         </Field>
-        <button className="btn btn-primary" disabled={busy}>{busy ? "Waiting for wallet…" : "Top up"}</button>
+        <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : "Add funds"}</button>
       </form>
       {result}
     </section>
   );
 }
 
-export default function Team({ conn }: { conn: Connected | null }) {
+export default function PayrollScreen({ conn }: { conn: Connected | null }) {
+  const [payroll, setPayroll] = useState<Payroll | null>(null);
+  const [token, setToken] = useState<Token>(TOKENS[0]);
+
+  useEffect(() => {
+    payday.myPayroll(conn?.wallet ?? null).then((p) => {
+      setPayroll(p);
+      if (p) setToken(p.token);
+    }).catch(() => setPayroll(null));
+  }, [conn]);
+
   return (
     <div className="stack">
-      <CreateTreasury conn={conn} />
-      <AddPayee conn={conn} />
-      <TopUp conn={conn} />
+      {payroll ? (
+        <section className="card">
+          <div className="card-head">
+            <h2>{payroll.name}</h2>
+            <span className="muted small">{payroll.approvalsNeeded} of {payroll.approvers.length} approve changes</span>
+          </div>
+          <People payroll={payroll} />
+        </section>
+      ) : (
+        <SetUp conn={conn} token={token} setToken={setToken} />
+      )}
+      <AddPerson conn={conn} token={token} />
+      <Fund conn={conn} payroll={payroll} token={token} />
     </div>
   );
 }

@@ -1,51 +1,76 @@
+// "My pay": what I've earned and the Claim button. The payee's screen.
 import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
 import { plainError } from "../lib/errors";
-import { ada } from "../lib/format";
-import { payday, type Earnings } from "../lib/payday";
+import { demoMode, payday, type MyPay } from "../lib/payday";
+import { dateShort } from "../lib/schedule";
+import { money } from "../lib/tokens";
 import { Notice, useAction } from "../ui";
 
-export default function PayeeScreen({ conn }: { conn: Connected | null }) {
-  const [earn, setEarn] = useState<Earnings | null>(null);
+export default function MyPayScreen({ conn }: { conn: Connected | null }) {
+  const [pay, setPay] = useState<MyPay | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const { busy, run, result } = useAction();
+  const { busy, run, result } = useAction("Paid. The money is in your wallet.");
 
   useEffect(() => {
-    if (!conn) { setEarn(null); return; }
-    setLoading(true); setLoadErr(null);
-    payday.earnings(conn.address).then(setEarn).catch((e) => setLoadErr(plainError(e))).finally(() => setLoading(false));
+    if (!conn && !demoMode) {
+      setPay(null);
+      return;
+    }
+    setLoading(true);
+    setLoadErr(null);
+    payday.myPay(conn?.address ?? null)
+      .then(setPay)
+      .catch((e) => setLoadErr(plainError(e)))
+      .finally(() => setLoading(false));
   }, [conn]);
 
-  if (!conn) return <section className="card"><h2>Your pay</h2><p className="muted">Connect the wallet you're paid to, to see what you've earned.</p></section>;
-
-  const net = earn ? earn.claimable - earn.fee : 0n;
+  if (!conn && !demoMode)
+    return (
+      <section className="card">
+        <h2>My pay</h2>
+        <p className="muted">Connect the wallet you get paid to, and you'll see what you've earned here.</p>
+      </section>
+    );
 
   return (
     <section className="card">
-      <h2>Your pay</h2>
-      {loading && <p className="muted">Looking up your payroll…</p>}
+      <h2>My pay</h2>
+      {pay && <p className="muted">From {pay.payrollName}</p>}
+      {loading && <p className="muted">Looking up your pay…</p>}
       {loadErr && <Notice tone="error">{loadErr}</Notice>}
-      {!loading && !loadErr && !earn && (
-        <p className="muted">This wallet isn't on any Payday payroll yet. Ask your team to add this address.</p>
+      {!loading && !loadErr && !pay && (
+        <p className="muted">You're not on a payroll yet. Send your wallet address to whoever pays you.</p>
       )}
-      <dl className="stats">
-        <div><dt>Earned so far</dt><dd>{ada(earn?.earned ?? 0n)}</dd></div>
-        <div><dt>Already claimed</dt><dd>{ada(earn?.claimed ?? 0n)}</dd></div>
-        <div className="stat-main"><dt>Ready to claim</dt><dd>{ada(earn?.claimable ?? 0n)}</dd></div>
-      </dl>
-      {earn && earn.claimable > 0n && (
-        <p className="muted small">
-          A protocol fee of {(earn.feeBps / 100).toFixed(2)}% ({ada(earn.fee)}) comes out of this claim. You receive {ada(net)}, less the network fee.
-        </p>
+      {pay && (
+        <>
+          <div className="ready">
+            <span className="muted">Ready to claim</span>
+            <strong>{money(pay.ready, pay.token)}</strong>
+          </div>
+          <dl className="stats">
+            <div><dt>Earned so far</dt><dd>{money(pay.earned, pay.token)}</dd></div>
+            <div><dt>Already paid to you</dt><dd>{money(pay.paid, pay.token)}</dd></div>
+            <div><dt>Next payday</dt><dd>{pay.nextPayday ? dateShort(pay.nextPayday) : "None scheduled"}</dd></div>
+          </dl>
+          {pay.ready > 0n && (
+            <p className="muted small">
+              You get the full {money(pay.ready, pay.token)}. Payday's {(pay.feeBps / 100).toFixed(2).replace(/\.00$/, "")}% fee ({money(pay.fee, pay.token)}) is paid by your team, on top.
+            </p>
+          )}
+        </>
       )}
       <button
         className="btn btn-primary btn-wide"
-        disabled={busy || !earn || earn.claimable === 0n}
-        onClick={() => run(() => payday.claim(conn.wallet))}
+        disabled={busy || !pay || pay.ready === 0n}
+        onClick={() => run(async () => {
+          if (!conn) throw new Error("Connect your wallet first.");
+          return payday.claim(conn.wallet);
+        })}
       >
-        {busy ? "Waiting for wallet…" : "Claim"}
+        {busy ? "Check your wallet…" : "Claim my pay"}
       </button>
       {result}
     </section>

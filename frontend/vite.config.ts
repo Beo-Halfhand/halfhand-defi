@@ -58,6 +58,8 @@ export default defineConfig({
   define: {
     // Which provider is configured (a name, never the key).
     __CHAIN_SOURCE__: JSON.stringify(source),
+    // The Preprod USDCx asset (policy id + hex name). Public, not a secret.
+    __USDCX_UNIT__: JSON.stringify((process.env.USDCX_UNIT ?? "").trim()),
   },
   build: { target: "es2022" },
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
