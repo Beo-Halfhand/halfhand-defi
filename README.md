@@ -67,7 +67,7 @@ v1.1.x, Node.js 20 or later, and, for the devnet tests,
 
 ```bash
 just build      # compile the contracts (writes blueprint/plutus.json), then the TypeScript parts
-just test       # contract tests, off-chain tests, then the full flow on a local devnet
+just test       # contract, off-chain, deploy and app tests, then the full flow on a local devnet
 just frontend   # the web app on http://localhost:5173 (preprod; needs a provider key in .env)
 ```
 
@@ -75,7 +75,9 @@ just frontend   # the web app on http://localhost:5173 (preprod; needs a provide
 settings, open a pot, top it up, pay someone with the fee taken, refuse a
 claim for more than was earned, and withdraw only what nobody is owed. If a devnet is already
 running, it uses that one and leaves it running. Without Yaci DevKit
-installed, the devnet part is skipped and the rest still runs.
+installed, the devnet part is skipped and the rest still runs. The app's
+tests build it and load the built page in headless Chromium (Playwright
+downloads it the first time); they fail on any console error or a blank page.
 
 The app's server listens on 127.0.0.1 only. To use it from another of your
 own machines, build and serve it (`just -f frontend/Justfile serve`, port

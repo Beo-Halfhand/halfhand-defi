@@ -30,6 +30,8 @@
     "provider.ts",
     "faucetServer.ts",
     "faucetServer.test.ts",
-    "provider.test.ts"
+    "provider.test.ts",
+    "playwright.config.ts",
+    "e2e"
   ]
 }

@@ -5,6 +5,10 @@ dist/
 # Generated code (e.g. blueprint bundled into the off-chain library)
 *.generated.ts
 
+# Playwright output (frontend/e2e)
+test-results/
+playwright-report/
+
 # Dependencies
 node_modules/
 

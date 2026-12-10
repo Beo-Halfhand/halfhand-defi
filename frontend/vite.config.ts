@@ -92,7 +92,18 @@ export default defineConfig({
     alias: { "payday-off-chain": resolve(__dirname, "../off-chain/src/index.ts") },
     dedupe: ["@meshsdk/core", "@noble/hashes"],
   },
-  build: { target: "es2022" },
+  build: {
+    target: "es2022",
+    // Several CommonJS dependencies require each other in circles:
+    // @harmoniclabs/cbor (under MeshJS: CborString → Cbor → SubCborRef →
+    // CborString) and asn1.js (under the crypto polyfill: constants ↔ der).
+    // Node runs requires in call order, so they work there. Rollup's default
+    // hoists them into another order: SubCborRef then extends an undefined
+    // CborString and the built page is blank. strictRequires keeps Node's
+    // order for every CommonJS module. Dev is unaffected (esbuild's pre-bundle
+    // already keeps it); frontend/e2e/built.spec checks the built app.
+    commonjsOptions: { strictRequires: true },
+  },
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
   server: { port: 5173, proxy, allowedHosts },
   preview: { port: 4173, proxy, allowedHosts },

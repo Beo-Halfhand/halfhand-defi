@@ -22,8 +22,16 @@ serve: _install
 build: _install
     @npm run --silent build
 
+# Unit tests, then the built app in headless Chromium (test-built).
 test: _install
     @npm run --silent test
+    @just -f {{justfile()}} test-built
+
+# Build, serve dist/ on 127.0.0.1:4179 and load it in headless Chromium: fails on
+# any console error or an empty page (the dev server can work while the build is broken).
+test-built: build
+    @npx playwright install --only-shell chromium >/dev/null
+    @npx playwright test
 
 clean:
     @rm -rf node_modules dist

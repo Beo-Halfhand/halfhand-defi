@@ -34,6 +34,10 @@ frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · http://localhost:5173 · Preprod{{NORMAL}}'
     @just -f frontend/Justfile dev
 
+test-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · testing · unit + built app in headless Chromium{{NORMAL}}'
+    @just -f frontend/Justfile test
+
 # --- Deploy (MeshJS) ---
 build-deploy:
     @echo '{{BOLD + CYAN}}▶ deploy · checking · MeshJS{{NORMAL}}'
@@ -63,7 +67,7 @@ build: build-on-chain build-off-chain build-deploy
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-deploy test-integration
+test: build-on-chain test-on-chain test-off-chain test-deploy test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
