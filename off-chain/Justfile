@@ -27,11 +27,11 @@ test: _install
 dev: _install
     npm run start
 
-# Mint the demo's test dollar, "tUSD (test)", on preprod (or a running devnet)
+# Mint the demo's test dollar, "pdUSD (Payday test dollar)", on preprod (or a running devnet)
 # with the wallet in .env (MNEMONIC, or PAYDAY_DEPLOY_SKEY like the deploy
 # component). Prints the unit to put in ../.env as USDCX_UNIT. Mainnet: USDCx.
-mint-tusd dollars="100000" to="": _install
-    npx tsx src/cli.ts mint-tusd {{dollars}} {{to}}
+mint-pdusd dollars="100000" to="": _install
+    npx tsx src/cli.ts mint-pdusd {{dollars}} {{to}}
 
 # List the Payday pots on the configured network.
 pots: _install

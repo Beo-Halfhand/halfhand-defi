@@ -58,7 +58,7 @@ describe("data", () => {
   it("round-trips a pot datum through CBOR exactly", () => {
     const d: PotDatum = {
       team: { members: ["ab".repeat(28), "cd".repeat(28)], threshold: 2 },
-      unit: { policy: "ef".repeat(28), name: "74555344" },
+      unit: { policy: "ef".repeat(28), name: "7064555344" },
       payees: [payee({ claimed: 300n, end: 9999 }), payee({ start: 5000 })],
     };
     const cbor = serializeData(potDatumData(d), "Mesh");

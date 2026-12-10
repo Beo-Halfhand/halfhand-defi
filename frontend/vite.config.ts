@@ -54,14 +54,14 @@ function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
 const { source, proxy } = chainProxy();
 
 // Payday's preprod launch record, written by the deploy component
-// (deployments/preprod.json), and the demo's test dollar (preprod.tusd.json).
+// (deployments/preprod.json), and the demo's test dollar (preprod.pdusd.json).
 // Public facts only. Absent until launch: the app then says payments are off.
 const readJson = (p: string) => (existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) : null);
 const record = readJson(resolve(__dirname, "../deployments/preprod.json"));
-const tusd = readJson(resolve(__dirname, "../deployments/preprod.tusd.json"));
+const pdusd = readJson(resolve(__dirname, "../deployments/preprod.pdusd.json"));
 // USDCX_UNIT in .env wins; else the test dollar we minted.
-const dollarUnit = (process.env.USDCX_UNIT ?? "").trim() || (tusd?.unit ?? "");
-const dollarIsTest = !!tusd && dollarUnit === tusd.unit;
+const dollarUnit = (process.env.USDCX_UNIT ?? "").trim() || (pdusd?.unit ?? "");
+const dollarIsTest = !!pdusd && dollarUnit === pdusd.unit;
 
 export default defineConfig({
   plugins: [react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],

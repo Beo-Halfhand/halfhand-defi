@@ -534,14 +534,14 @@ export class PaydayContract {
 }
 
 /**
- * Mint the demo's test dollar ("tUSD (test)") on a test network. A single-key
+ * Mint the demo's test dollar ("pdUSD", the Payday test dollar) on a test network. A single-key
  * policy: only the issuing wallet can ever mint it. Mainnet pays in USDCx.
  */
 export async function mintTestDollar(builder: TxBuilder, wallet: TxWallet, amount: bigint, to?: string) {
   const { changeAddress } = await builder.readPayer(wallet);
   const issuerKeyHash = keyHashOf(changeAddress);
   const policyId = testDollarPolicyId(issuerKeyHash);
-  const name = stringToHex("tUSD");
+  const name = stringToHex("pdUSD");
   const built = await builder.build(
     [
       mint.native({ script: testDollarPolicy(issuerKeyHash), assets: { [name]: amount } }),

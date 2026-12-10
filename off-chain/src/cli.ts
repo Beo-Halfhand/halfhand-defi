@@ -13,7 +13,7 @@ import { TxBuilder } from "@meshsdk/core";
 //
 //   npm start                              status
 //   npx tsx src/cli.ts deploy <feeBps> <feeAddress>   fee settings + reference script
-//   npx tsx src/cli.ts mint-tusd <whole dollars> [toAddress]
+//   npx tsx src/cli.ts mint-pdusd <whole dollars> [toAddress]
 //   npx tsx src/cli.ts pots                 list pots
 
 function requireEnv() {
@@ -66,9 +66,9 @@ async function deploy(feeBps: string, feeAddress: string) {
 }
 
 /** Where the test dollar is recorded, next to the deploy component's launch record. */
-const tusdPath = (name: string) => resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "deployments", `${name}.tusd.json`);
+const pdusdPath = (name: string) => resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "deployments", `${name}.pdusd.json`);
 
-async function mintTusd(dollars: string, to?: string) {
+async function mintPdusd(dollars: string, to?: string) {
   const { provider, wallet, network, name } = await wire();
   if (name === "mainnet") throw new Error("The test dollar is for test networks only. Mainnet pays in USDCx.");
   const builder = new TxBuilder({ network, provider });
@@ -76,11 +76,11 @@ async function mintTusd(dollars: string, to?: string) {
   await res.built.sign();
   await res.built.submit();
   await confirm(res.built);
-  const p = tusdPath(name);
+  const p = pdusdPath(name);
   mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify({ label: "tUSD (test)", unit: res.unit, policyId: res.policyId, assetNameHex: res.name, issuerKeyHash: res.issuerKeyHash, mintTx: res.built.txHash }, null, 2) + "\n");
-  console.log(`Minted ${dollars} tUSD (test) in ${res.built.txHash}.`);
-  console.log(`Unit: ${res.unit}  (put it in ../.env as USDCX_UNIT; also saved to deployments/${name}.tusd.json)`);
+  writeFileSync(p, JSON.stringify({ label: "pdUSD (Payday test dollar)", unit: res.unit, policyId: res.policyId, assetNameHex: res.name, issuerKeyHash: res.issuerKeyHash, mintTx: res.built.txHash }, null, 2) + "\n");
+  console.log(`Minted ${dollars} pdUSD (Payday test dollar) in ${res.built.txHash}.`);
+  console.log(`Unit: ${res.unit}  (put it in ../.env as USDCX_UNIT; also saved to deployments/${name}.pdusd.json)`);
 }
 
 async function pots() {
@@ -119,7 +119,7 @@ async function status() {
 const [cmd, ...args] = process.argv.slice(2);
 const run: Record<string, () => Promise<void>> = {
   deploy: () => deploy(args[0] ?? "100", args[1] ?? ""),
-  "mint-tusd": () => mintTusd(args[0] ?? "100000", args[1]),
+  "mint-pdusd": () => mintPdusd(args[0] ?? "100000", args[1]),
   pots,
 };
 (run[cmd ?? ""] ?? status)().catch((e) => {
