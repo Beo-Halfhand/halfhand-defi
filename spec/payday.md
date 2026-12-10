@@ -102,6 +102,13 @@ fee settings UTxO.
 | 0 | `Create { seed, out_ix }` | `seed` is spent; exactly 1 token named from `seed` is minted under this policy; output `out_ix` is at this script, holds that NFT once, has an inline `PotDatum` and no reference script, holds only ADA/unit/NFT; team is valid (`0 < threshold <= distinct members`, at most 20 members) and N-of-M signed; unit is ADA or a token not of this policy; at most 30 payees, each fresh (amount > 0, period > 0, claimed = 0, end = None, not paying into this script). |
 | 1 | `Burn` | Exactly one token under this policy, quantity −1. Safe alone: the NFT can only leave a pot through `Close`. |
 
+`Create` puts no bound on a payee's `start`: a payroll can begin with people
+whose start is in the past, so pay they already earned (whole periods since
+`start`) is claimable at once (back pay). Nobody else is on the pot yet, so
+nobody's earned pay is at stake. `AddPayee` later still requires
+`start >= u` (§4.1). The app limits back pay at creation to 90 days; the
+contract does not.
+
 **Spend redeemer** `PotAction`. Every action first checks: the spent UTxO holds
 exactly one token of this policy (the pot NFT); it is the **only** input at this
 script in the transaction. Every action but `Close` requires exactly one output

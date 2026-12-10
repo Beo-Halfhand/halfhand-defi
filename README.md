@@ -16,7 +16,10 @@ Beo Halfhand (solo).
 1. A team (say 2 of 3 founders) opens a payroll pot and funds it with ADA or
    a stablecoin.
 2. They add people: "Alice gets 1,000 a month, starting on the 1st." Changes
-   to the payroll need the agreed number of team signatures.
+   to the payroll need the agreed number of team signatures. People listed
+   when the payroll is set up can start up to 90 days back, so pay they have
+   already earned is ready at once. People added later start from that day,
+   so nobody can cut ahead of pay already owed.
 3. Alice opens the app and collects what she has earned so far. The contract
    works out the amount: whole pay periods since her start date, times her
    pay, minus what she has already taken. She can't take more.

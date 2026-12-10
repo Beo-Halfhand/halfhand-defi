@@ -5,6 +5,7 @@ import type { Connected } from "../App";
 import { isPreprodAddress } from "../lib/format";
 import { displayName, rememberName } from "../lib/people";
 import { payday, type Payroll, type Person } from "../lib/payday";
+import { ADDED_LATER_NOTE, earliestStart, earnedSoFar, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
 import { defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
@@ -13,11 +14,95 @@ import { Choice, Details, Field, Notice, useAction } from "../ui";
 
 const needWallet = "Connect your wallet first.";
 
+// ---- people listed at setup (back pay allowed) ----
+
+type Row = { key: number; name: string; address: string; amount: string; freq: Frequency; start: string };
+let rowKey = 0;
+const newRow = (): Row => ({ key: ++rowKey, name: "", address: "", amount: "", freq: "weekly", start: today() });
+
+function rowErrors(r: Row, token: Token, rows: Row[]) {
+  const address = r.address.trim();
+  return {
+    name: r.name.trim() ? null : "Who are you paying?",
+    address: !isPreprodAddress(address)
+      ? "Paste their wallet address. Ask them for it; it starts with addr_test1."
+      : rows.some((o) => o.key !== r.key && o.address.trim() === address && o.key < r.key)
+        ? "This wallet is already on the list."
+        : null,
+    amount: parseMoney(r.amount, token) ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : "Enter an amount in ADA, like 250.",
+    start: setupStartError(r.start),
+  };
+}
+
+const rowValid = (r: Row, token: Token, rows: Row[]) => Object.values(rowErrors(r, token, rows)).every((x) => !x);
+
+const toPerson = (r: Row, token: Token): NewPerson => ({
+  name: r.name.trim(),
+  address: r.address.trim(),
+  amount: parseMoney(r.amount, token)!,
+  periodMs: periodMs(r.freq),
+  start: dayStart(r.start),
+});
+
+function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: Row; rows: Row[]; token: Token; touched: boolean; onChange: (r: Row) => void; onRemove: () => void }) {
+  const errors = rowErrors(row, token, rows);
+  const set = (patch: Partial<Row>) => onChange({ ...row, ...patch });
+  const value = parseMoney(row.amount, token);
+  const startMs = row.start ? dayStart(row.start) : NaN;
+  const ok = value !== null && !errors.start && Number.isFinite(startMs);
+  const who = row.name.trim() || "This person";
+  const first = startMs + periodMs(row.freq);
+  return (
+    <div className="person-row">
+      <div className="row row-2">
+        <Field label="Name" error={touched ? errors.name : null}>
+          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="Mary Okafor" maxLength={60} autoComplete="off" />
+        </Field>
+        <Field label="Their wallet address" error={touched ? errors.address : null}>
+          <input value={row.address} onChange={(e) => set({ address: e.target.value })} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
+        </Field>
+      </div>
+      <div className="row row-2">
+        <Field label="Amount each payday" error={touched ? errors.amount : null}>
+          <div className="money-input">
+            {token.dollars && <span aria-hidden>$</span>}
+            <input inputMode="decimal" value={row.amount} onChange={(e) => set({ amount: e.target.value })} placeholder={token.dollars ? "500.00" : "250"} />
+            {!token.dollars && <span aria-hidden>ADA</span>}
+          </div>
+        </Field>
+        <Field label="Started (or starts)" hint={`Up to ${MAX_BACK_DAYS} days back: pay already earned is ready to claim.`} error={touched ? errors.start : null}>
+          <input type="date" value={row.start} min={earliestStart()} onChange={(e) => set({ start: e.target.value })} />
+        </Field>
+      </div>
+      <div className="field">
+        <span className="field-label">How often</span>
+        <Choice name={`freq-${row.key}`} value={row.freq} options={FREQUENCIES.map((f) => ({ id: f.id, label: f.label }))} onChange={(freq) => set({ freq })} />
+      </div>
+      {ok && (
+        <p className="sentence">
+          Pay <strong>{row.name.trim() || "this person"}</strong> <strong>{money(value!, token)}</strong> {cadence(first, periodMs(row.freq))}.{" "}
+          {startMs < Date.now() ? (
+            <>
+              {who} has earned <strong>{money(earnedSoFar(value!, periodMs(row.freq), startMs), token)}</strong> so far.
+            </>
+          ) : (
+            <>First payday {dateShort(first)}.</>
+          )}
+        </p>
+      )}
+      <button type="button" className="btn btn-ghost btn-small" onClick={onRemove}>
+        Remove {row.name.trim() ? row.name.trim().split(" ")[0] : "this person"}
+      </button>
+    </div>
+  );
+}
+
 function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; token: Token; setToken: (t: Token) => void; onCreated: () => void }) {
   const [name, setName] = useState("");
   const [approvers, setApprovers] = useState("");
   const [needed, setNeeded] = useState("1");
   const [touched, setTouched] = useState(false);
+  const [rows, setRows] = useState<Row[]>([]);
   const { busy, run, result } = useAction("Payroll created.");
 
   const list = approvers.split(/[\s,]+/).filter(Boolean);
@@ -29,7 +114,10 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
     approvers: list.length === 0 ? "Add at least one person who approves changes (you can add yourself)." : bad ? "One of these isn't a wallet address on the test network. They start with addr_test1." : null,
     needed: Number.isInteger(n) && n >= 1 && n <= max ? null : `Pick a number from 1 to ${max}.`,
   };
-  const valid = !errors.name && !errors.approvers && !errors.needed;
+  const peopleOk = rows.every((r) => rowValid(r, token, rows));
+  const valid = !errors.name && !errors.approvers && !errors.needed && peopleOk;
+  const people = peopleOk ? rows.map((r) => toPerson(r, token)) : [];
+  const owedNow = totalEarnedSoFar(people);
 
   return (
     <section className="card">
@@ -42,7 +130,8 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
           if (!valid) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
-            const hash = await payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n });
+            const hash = await payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n, people });
+            setRows([]);
             onCreated();
             return hash;
           });
@@ -71,6 +160,32 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
         <Field label={`Approvals needed (of ${list.length || 1})`} hint="How many of them must OK a change." error={touched ? errors.needed : null}>
           <input className="input-short" inputMode="numeric" value={needed} onChange={(e) => setNeeded(e.target.value)} />
         </Field>
+        <div className="field">
+          <span className="field-label">People to pay</span>
+          <p className="muted">
+            Optional. People listed now can start up to {MAX_BACK_DAYS} days back, so pay they've already earned is ready to claim. {ADDED_LATER_NOTE}
+          </p>
+          {rows.map((r) => (
+            <NewPersonRow
+              key={r.key}
+              row={r}
+              rows={rows}
+              token={token}
+              touched={touched}
+              onChange={(next) => setRows((rs) => rs.map((x) => (x.key === r.key ? next : x)))}
+              onRemove={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+            />
+          ))}
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => setRows((rs) => [...rs, newRow()])}>
+            + Add a person
+          </button>
+        </div>
+        {people.length > 0 && (
+          <p className="sentence">
+            Earned so far, everyone: <strong>{money(owedNow, token)}</strong>.{" "}
+            {owedNow > 0n ? "After you create the payroll, fund at least this much, plus Payday's fee, so it can be claimed right away." : "Nothing is owed yet."}
+          </p>
+        )}
         <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : "Create payroll"}</button>
       </form>
       {result}
@@ -157,6 +272,7 @@ function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null;
     <section className="card">
       <h2>Add a person</h2>
       <p className="muted">They get paid on schedule and claim it from their own wallet, whenever they like.</p>
+      <p className="muted">{ADDED_LATER_NOTE}</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -216,6 +332,8 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
   const err = value ? null : "Enter an amount, like 1000.";
   const blocked = payroll ? fundBlocked(payroll, confirmed) : null;
 
+  const owedNow = payroll ? payroll.people.reduce((s, p) => s + p.owed, 0n) : 0n;
+
   // Rough runway: balance divided by what the payroll pays per week.
   let runway: string | null = null;
   if (payroll && payroll.people.length > 0) {
@@ -230,9 +348,17 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
     <section className="card">
       <h2>Fund payroll</h2>
       {payroll ? (
-        <p>
-          Balance <strong>{money(payroll.balance, payroll.token)}</strong>. <span className="muted">{runway}</span>
-        </p>
+        <>
+          <p>
+            Balance <strong>{money(payroll.balance, payroll.token)}</strong>. <span className="muted">{runway}</span>
+          </p>
+          {owedNow > 0n && (
+            <p className="sentence">
+              Earned so far and not yet claimed: <strong>{money(owedNow, payroll.token)}</strong>.
+              {payroll.balance < owedNow && <> Add at least {money(owedNow - payroll.balance, payroll.token)} more, plus Payday's fee, so it can all be claimed now.</>}
+            </p>
+          )}
+        </>
       ) : (
         <p className="muted">Add money so people can claim their pay.</p>
       )}

@@ -102,6 +102,7 @@ input:focus, textarea:focus, .btn:focus-visible, .tab:focus-visible { outline: 2
 .money-input input { border: 0; padding: 9px 0; outline: none; }
 .money-input span { color: var(--muted); flex: none; }
 .sentence { margin: 0; padding: 10px 12px; background: #f2f7f6; border-radius: 8px; }
+.person-row { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 6px 0; }
 
 /* Details: chain facts folded away */
 .details { width: 100%; font-size: 0.85rem; }

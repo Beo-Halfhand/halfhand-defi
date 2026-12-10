@@ -2,7 +2,8 @@ import type { BrowserWallet } from "@meshsdk/core";
 import { keyHashOf, owed, PaydayContract, payments, type Pot } from "payday-off-chain";
 
 import { chainGet, provider } from "./chain";
-import { nameFor } from "./people";
+import { nameFor, rememberName } from "./people";
+import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
 import { approverAddress, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { tokenByUnit, type Token } from "./tokens";
@@ -35,6 +36,8 @@ export type NewPayroll = {
   /** Wallet addresses of the people who approve payroll changes. */
   approvers: string[];
   approvalsNeeded: number;
+  /** People paid from the start, each with a start date up to MAX_BACK_DAYS back (back pay). */
+  people?: NewPerson[];
 };
 
 export type Payroll = {
@@ -177,9 +180,13 @@ export const payday = {
     const members = [...new Set(p.approvers.map(keyHashOf))];
     if (!members.includes(me)) throw new Error("Add yourself as an approver: you're the one signing this.");
     const unit = p.token.unit === "lovelace" ? { policy: "", name: "" } : { policy: p.token.unit.slice(0, 56), name: p.token.unit.slice(56) };
-    const { built, potId } = await c.createPot({ team: { members, threshold: p.approvalsNeeded }, unit, deposit: 0n, signers: [me] });
+    const people = p.people ?? [];
+    const peopleError = setupPeopleError(people);
+    if (peopleError) throw new Error(peopleError);
+    const { built, potId } = await c.createPot({ team: { members, threshold: p.approvalsNeeded }, unit, deposit: 0n, payees: toPayees(people), signers: [me] });
     const hash = await signSendConfirm(built);
     rememberPotName(potId, p.name);
+    for (const x of people) rememberName(x.address, x.name);
     return hash;
   },
 
