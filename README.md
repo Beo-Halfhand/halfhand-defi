@@ -31,6 +31,8 @@ Beo Halfhand (solo).
    payout through without it.
 
 Demo on preprod pays in pdUSD, a test token we mint; mainnet pays in USDCx.
+pdUSD is a preprod test dollar with 6 decimals, like USDC. Explorers without
+token registry data show it in raw units: 1,000,000,000 is $1,000.
 
 The full rules are in [`spec/payday.md`](spec/payday.md). What each check
 protects against, and the test that proves it, is in
