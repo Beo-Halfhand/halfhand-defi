@@ -19,10 +19,22 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
+// The stub wallet's address (enterprise, preprod, made-up key) and its one coin on "chain".
+const STUB_HEX = "60" + "1f".repeat(28);
+const STUB_UTXO = {
+  tx_hash: "cc".repeat(32), tx_index: 0, output_index: 0, amount: [{ unit: "lovelace", quantity: "1000000000" }],
+  block: "00".repeat(32), data_hash: null, inline_datum: null, reference_script_hash: null,
+};
+
 async function answerServer(page: Page) {
-  await page.route("**/chain/**", (r) =>
-    new URL(r.request().url()).pathname === "/chain/genesis" ? r.fulfill({ json: { network_magic: 1 } }) : r.fulfill({ json: [] }),
-  );
+  await page.route("**/chain/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (path === "/chain/genesis") return r.fulfill({ json: { network_magic: 1 } });
+    // The stub's address, on chain: 1,000 ADA (the header reads the chain, not the wallet).
+    const m = path.match(/^\/chain\/addresses\/(addr_test1v[^/]+)\/utxos$/);
+    if (m && new URL(r.request().url()).searchParams.get("page") === "1") return r.fulfill({ json: [{ ...STUB_UTXO, address: m[1] }] });
+    return r.fulfill({ json: [] });
+  });
   await page.route("**/faucet", (r) => r.fulfill({ json: { enabled: false } }));
 }
 
@@ -39,7 +51,7 @@ function stubWallet() {
     getUtxos: async () => [],
     getCollateral: async () => [],
     getBalance: async () => "1a3b9aca00", // 1,000 ADA
-    getUsedAddresses: async () => ["60" + "1f".repeat(28)],
+    getUsedAddresses: async () => ["60" + "1f".repeat(28)], // STUB_HEX (init scripts can't see module scope)
     getUnusedAddresses: async () => [],
     getChangeAddress: async () => "60" + "1f".repeat(28),
     getRewardAddresses: async () => [],
@@ -59,7 +71,8 @@ test("front door renders and every tab opens, with no console errors", async ({ 
   await answerServer(page);
   await page.goto("/");
   await expectRendered(page, errors);
-  await expect(page.getByRole("heading", { name: "Connect your wallet to pay or get paid" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in with your wallet" })).toBeVisible();
+  await expect(page.getByText("Your wallet is your sign-in").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Set up payroll" })).toBeVisible();
   await page.getByRole("tab", { name: "My pay" }).click();
   await expect(page.getByText("Connect the wallet you get paid to")).toBeVisible();
@@ -81,18 +94,32 @@ test("example data (?demo) renders on every tab, with no console errors", async 
   expect(errors).toEqual([]);
 });
 
-test("a wallet connects (address and balance decode in the bundle), with no console errors", async ({ page }) => {
+test("a wallet signs in: its address in the header, its chain balance, setup prefilled with (you), no console errors", async ({ page }) => {
   const errors = collectErrors(page);
   await answerServer(page);
   await page.addInitScript(stubWallet);
   await page.goto("/");
   await expectRendered(page, errors);
+  await expect(page.getByText("Your wallet is your sign-in. Connect it above")).toBeVisible();
   await page.getByRole("button", { name: "Stub wallet" }).click();
-  await expect(page.getByText("Wallet connected")).toBeVisible();
-  await expect(page.getByText("Stub wallet · 1,000 ADA")).toBeVisible();
-  await page.getByRole("button", { name: "+ Add me" }).click();
-  await expect(page.locator("textarea")).toHaveValue(/^addr_test1/);
+  await expect(page.getByText("Signed in with your wallet")).toBeVisible();
+
+  // Header: which account is connected, in short form (Lace may not switch it; 12-10).
+  const chip = page.getByTestId("header-address");
+  await expect(chip).toHaveText(/^addr_test1v.…[a-z0-9]{4}$/);
+  const full = (await chip.getAttribute("title"))!;
+  expect(full.startsWith("addr_test1v")).toBe(true);
+  await expect(page.getByTestId("wallet-balance")).toContainText("1,000 ADA");
+  await expect(page.getByText("to switch accounts, remove this site in Lace → Settings → Authorized DApps").first()).toBeVisible();
+
+  // Setup: the approver box starts with you, marked (you).
+  await expect(page.locator("textarea")).toHaveValue(full);
+  await expect(page.getByTestId("approver-preview")).toHaveText(`${full.slice(0, 12)}…${full.slice(-4)} (you)`);
+  await expect(page.getByRole("button", { name: "+ Add me" })).toHaveCount(0);
+
+  // My pay: this wallet isn't on any payroll, said plainly, with how to switch accounts.
   await page.getByRole("tab", { name: "My pay" }).click();
-  await expect(page.getByText("You're not on a payroll yet.")).toBeVisible();
+  await expect(page.getByTestId("not-on-payroll")).toContainText(`This wallet (${full.slice(0, 12)}…${full.slice(-4)}) isn't on any payroll.`);
+  await expect(page.locator("section.card").last().getByText("Lace → Settings → Authorized DApps")).toBeVisible();
   expect(errors).toEqual([]);
 });

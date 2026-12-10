@@ -5,15 +5,18 @@ import type { Connected } from "../App";
 import { claimCostText } from "../lib/claimText";
 import { plainError } from "../lib/errors";
 import { demoMode, payday, type MyPay } from "../lib/payday";
+import { shortAddress } from "../lib/people";
 import { dateShort } from "../lib/schedule";
+import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
-import { Notice, useAction } from "../ui";
+import { Notice, SwitchAccountsHelp, useAction } from "../ui";
 
 export default function MyPayScreen({ conn }: { conn: Connected | null }) {
   const [pay, setPay] = useState<MyPay | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const { busy, run, result } = useAction("Paid. The money is in your wallet, and the payment is in Payment history.");
+  const { blocked, label, run, result } = useAction("Paid. The money is in your wallet, and the payment is in Payment history.");
+  const { version } = useSync();
 
   useEffect(() => {
     if (!conn && !demoMode) {
@@ -26,7 +29,7 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
       .then(setPay)
       .catch((e) => setLoadErr(plainError(e)))
       .finally(() => setLoading(false));
-  }, [conn]);
+  }, [conn, version]);
 
   if (!conn && !demoMode)
     return (
@@ -40,10 +43,16 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
     <section className="card">
       <h2>My pay</h2>
       {pay && <p className="muted">From {pay.payrollName}</p>}
-      {loading && <p className="muted">Looking up your pay…</p>}
+      {loading && !pay && <p className="muted">Looking up your pay…</p>}
       {loadErr && <Notice tone="error">{loadErr}</Notice>}
-      {!loading && !loadErr && !pay && (
-        <p className="muted">You're not on a payroll yet. Send your wallet address to whoever pays you.</p>
+      {!loading && !loadErr && !pay && conn && (
+        <>
+          <p data-testid="not-on-payroll">
+            This wallet (<span className="mono">{shortAddress(conn.address)}</span>) isn't on any payroll. If you're paid to it, send this address to
+            whoever pays you. If you're paid to another account, switch to it.
+          </p>
+          <SwitchAccountsHelp />
+        </>
       )}
       {pay && (
         <>
@@ -68,13 +77,13 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
       )}
       <button
         className="btn btn-primary btn-wide"
-        disabled={busy || !pay || pay.ready === 0n}
+        disabled={blocked || loading || !pay || pay.ready === 0n}
         onClick={() => run(async () => {
           if (!conn) throw new Error("Connect your wallet first.");
           return payday.claim(conn.wallet);
         })}
       >
-        {busy ? "Check your wallet…" : "Claim my pay"}
+        {label("Claim my pay")}
       </button>
       {result}
     </section>

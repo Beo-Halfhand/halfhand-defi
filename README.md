@@ -78,6 +78,9 @@ running, it uses that one and leaves it running. Without Yaci DevKit
 installed, the devnet part is skipped and the rest still runs. The app's
 tests build it and load the built page in headless Chromium (Playwright
 downloads it the first time); they fail on any console error or a blank page.
+One of them claims pay against a small fake ledger (recorded preprod
+settings and Payday's real script) and checks the app says "Confirming on
+chain…" until the claim is recorded, then shows the new state everywhere.
 
 The app's server listens on 127.0.0.1 only. To use it from another of your
 own machines, build and serve it (`just -f frontend/Justfile serve`, port

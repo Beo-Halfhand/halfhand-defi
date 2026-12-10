@@ -6,6 +6,7 @@ import { plainError } from "../lib/errors";
 import { publicWallet } from "../lib/people";
 import { payday, type Payment } from "../lib/payday";
 import { dateShort } from "../lib/schedule";
+import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
 import { Details, Notice, VerifyLink } from "../ui";
 
@@ -21,7 +22,8 @@ export default function History() {
       setItems([]);
     });
   };
-  useEffect(load, []);
+  const { version } = useSync();
+  useEffect(load, [version]);
 
   return (
     <section className="card">

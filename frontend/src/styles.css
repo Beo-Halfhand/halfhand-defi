@@ -150,3 +150,8 @@ input:focus, textarea:focus, .btn:focus-visible, .tab:focus-visible { outline: 2
 .approvers ul { margin: 0.25rem 0 0.75rem; padding-left: 1.1rem; }
 .approvers li { overflow-wrap: anywhere; }
 .confirm { display: block; margin-top: 0.75rem; font-size: 0.9rem; }
+.top-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.addr-chip { background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.3); padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; }
+.help { margin-top: 8px; }
+.approver-list { list-style: none; margin: 4px 0 0; padding: 0; }
+@media (max-width: 480px) { .top .tagline { display: none; } }

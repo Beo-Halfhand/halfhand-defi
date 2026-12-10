@@ -6,7 +6,9 @@ import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberNam
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
 import { approverShown, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
+import { confirming, refreshAll, until } from "./sync";
 import { tokenByUnit, type Token } from "./tokens";
+import { walletBalance, type Balance } from "./wallet";
 
 // The screens talk to Payday only through this module, in plain terms:
 // people, amounts, schedules, payments. Underneath, every action is a real
@@ -112,11 +114,23 @@ async function myKeyHash(w: BrowserWallet) {
   return keyHashOf(await w.getChangeAddress());
 }
 
-/** Sign with the wallet, send, and wait until the network has it: never "done" on the wallet's say-so. */
+/**
+ * Sign with the wallet, send, and wait until the network has it: never "done"
+ * on the wallet's say-so. Then wait until the chain reads show it (the payroll
+ * now sits at this transaction's output), and have every screen read again.
+ * Every payroll action (set up, add, fund, stop, remove, claim) moves the
+ * payroll, so its new place is the sign the reads have caught up.
+ */
 async function signSendConfirm(built: { sign: () => Promise<unknown>; submit: () => Promise<unknown>; awaitInclusion: () => Promise<unknown>; txHash: string }) {
   await built.sign();
   await built.submit();
-  await built.awaitInclusion();
+  confirming(built.txHash);
+  try {
+    await built.awaitInclusion();
+    await until(async () => (await contractFor(null).pots()).some((p) => p.utxo.input.txHash === built.txHash));
+  } finally {
+    refreshAll();
+  }
   return built.txHash;
 }
 
@@ -180,6 +194,12 @@ const EXAMPLE_HISTORY: Payment[] = [
 ];
 
 export const payday = {
+  /** The connected wallet's ADA and dollars, read from the chain. */
+  balance: async (w: BrowserWallet): Promise<Balance> => {
+    if (demoMode || !record) return { lovelace: BigInt(await w.getLovelace()), dollars: 0n };
+    return walletBalance(w, (a) => provider.fetchAddressUTxOs(a), __USDCX_UNIT__);
+  },
+
   createPayroll: async (w: BrowserWallet, p: NewPayroll): Promise<string> => {
     oneApproverOnly(p.approvalsNeeded);
     if (!p.token.unit) throw new Error("Dollar payroll isn't set up on this server yet (no USDCX_UNIT). Pick ADA, or ask the operator.");

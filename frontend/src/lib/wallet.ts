@@ -43,3 +43,33 @@ export async function checkPreprod(wallet: BrowserWallet): Promise<NetworkVerdic
     return { ok: false, reason: "Your wallet is on a different test network. Switch it to Preprod, then connect again." };
   return { ok: true };
 }
+
+export type Balance = { lovelace: bigint; dollars: bigint };
+
+/** Sum what a list of UTxOs holds: ADA, and the payroll dollar (`dollarUnit`). */
+export function sumBalance(utxos: { output: { amount: { unit: string; quantity: string }[] } }[], dollarUnit: string): Balance {
+  let lovelace = 0n;
+  let dollars = 0n;
+  for (const u of utxos)
+    for (const a of u.output.amount) {
+      if (a.unit === "lovelace") lovelace += BigInt(a.quantity);
+      else if (dollarUnit && a.unit === dollarUnit) dollars += BigInt(a.quantity);
+    }
+  return { lovelace, dollars };
+}
+
+/**
+ * The wallet's balance as the chain has it: every address the wallet uses,
+ * read from the provider. Not the wallet's own count, which can lag a
+ * transaction or count a coin the ledger doesn't have (12-10).
+ */
+export async function walletBalance(
+  wallet: Pick<BrowserWallet, "getChangeAddress" | "getUsedAddresses">,
+  fetchAt: (address: string) => Promise<{ output: { amount: { unit: string; quantity: string }[] } }[]>,
+  dollarUnit: string,
+): Promise<Balance> {
+  const used = await wallet.getUsedAddresses().catch(() => [] as string[]);
+  const addresses = [...new Set([await wallet.getChangeAddress(), ...used])];
+  const all = (await Promise.all(addresses.map(fetchAt))).flat();
+  return sumBalance(all, dollarUnit);
+}

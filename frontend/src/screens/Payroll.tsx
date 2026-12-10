@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
 import { isPreprodAddress } from "../lib/format";
-import { displayName, rememberName } from "../lib/people";
+import { displayName, rememberName, shortAddress } from "../lib/people";
 import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
 import { ADDED_LATER_NOTE, earliestStart, earnedSoFar, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
 import { faucetStatus, getTestDollars } from "../lib/faucet";
@@ -11,6 +11,7 @@ import { defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/pay
 import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { plainError } from "../lib/errors";
+import { refreshAll, useSync } from "../lib/sync";
 import { Choice, Details, Field, Notice, useAction, VerifyLink } from "../ui";
 
 const needWallet = "Connect your wallet first.";
@@ -100,11 +101,21 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
 
 function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; token: Token; setToken: (t: Token) => void; onCreated: () => void }) {
   const [name, setName] = useState("");
-  const [approvers, setApprovers] = useState("");
+  // Prefilled with you: you sign the setup, so you're an approver.
+  const [approvers, setApprovers] = useState(conn?.address ?? "");
+  useEffect(() => {
+    if (conn) setApprovers((a) => (a.trim() ? a : conn.address));
+  }, [conn?.address]);
   const [needed, setNeeded] = useState("1");
   const [touched, setTouched] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
-  const { busy, run, result } = useAction("Payroll created.");
+  const { blocked, label, run, result } = useAction("Payroll created.");
+  let meKey: string | null = null;
+  try {
+    meKey = conn ? keyOf(conn.address) : null;
+  } catch {
+    meKey = null;
+  }
 
   const list = approvers.split(/[\s,]+/).filter(Boolean);
   const bad = list.find((a) => !isPreprodAddress(a));
@@ -124,6 +135,7 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
     <section className="card">
       <h2>Set up payroll</h2>
       <p className="muted">One-time setup. Your team's money sits in the payroll account until people claim their pay.</p>
+      {!conn && <Notice tone="info">Your wallet is your sign-in. Connect it above to set up payroll: you'll be the first approver.</Notice>}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -150,9 +162,27 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
             onChange={(id) => setToken(tokenById(id))}
           />
         </div>
-        <Field label="Who approves changes" hint="Wallet addresses, one per line. Adding or removing people and moving money out needs their OK." error={touched ? errors.approvers : null}>
+        <Field label="Who approves changes" hint="Wallet addresses, one per line. You're filled in; add anyone else who should OK adding or removing people and moving money out." error={touched ? errors.approvers : null}>
           <textarea rows={3} value={approvers} onChange={(e) => setApprovers(e.target.value)} placeholder="addr_test1…" spellCheck={false} />
         </Field>
+        {list.length > 0 && (
+          <ul className="approver-list small mono" data-testid="approver-preview">
+            {list.map((a, i) => {
+              let mine = false;
+              try {
+                mine = meKey !== null && keyOf(a) === meKey;
+              } catch {
+                mine = false;
+              }
+              return (
+                <li key={a + i}>
+                  {shortAddress(a)}
+                  {mine ? " (you)" : ""}
+                </li>
+              );
+            })}
+          </ul>
+        )}
         {conn && !list.includes(conn.address) && (
           <button type="button" className="btn btn-ghost btn-small" onClick={() => setApprovers((a) => (a.trim() ? a.trim() + "\n" : "") + conn.address)}>
             + Add me
@@ -187,7 +217,7 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
             {owedNow > 0n ? "After you create the payroll, fund at least this much, plus Payday's fee, so it can be claimed right away." : "Nothing is owed yet."}
           </p>
         )}
-        <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : "Create payroll"}</button>
+        <button className="btn btn-primary" disabled={blocked}>{label("Create payroll")}</button>
       </form>
       {result}
     </section>
@@ -195,7 +225,7 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
 }
 
 function PersonRow({ p, payroll, conn, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; onChange: () => void }) {
-  const { busy, run, result } = useAction(p.end === undefined ? "Pay stopped." : "Removed.");
+  const { blocked, label, run, result } = useAction(p.end === undefined ? "Pay stopped." : "Removed.");
   const next = nextPayday(p.start, p.periodMs, Date.now(), p.end);
   const stopped = p.end !== undefined;
   const removable = stopped && p.end! <= Date.now() - 30_000 && p.owed === 0n;
@@ -220,13 +250,13 @@ function PersonRow({ p, payroll, conn, onChange }: { p: Person; payroll: Payroll
       </div>
       <div className="person-actions">
         {!stopped && (
-          <button className="btn btn-ghost btn-small" disabled={busy} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded))}>
-            {busy ? "Check your wallet…" : "Stop pay"}
+          <button className="btn btn-ghost btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+            {label("Stop pay")}
           </button>
         )}
         {removable && (
-          <button className="btn btn-ghost btn-small" disabled={busy} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded))}>
-            {busy ? "Check your wallet…" : "Remove from payroll"}
+          <button className="btn btn-ghost btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+            {label("Remove from payroll")}
           </button>
         )}
         {stopped && !removable && <span className="muted small">They keep what they earned. Remove them once it's all claimed.</span>}
@@ -255,7 +285,7 @@ function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null;
   const [freq, setFreq] = useState<Frequency>("weekly");
   const [start, setStart] = useState(today);
   const [touched, setTouched] = useState(false);
-  const { busy, run, result } = useAction("Added.");
+  const { blocked, label, run, result } = useAction("Added.");
 
   const value = parseMoney(amount, token);
   const startMs = start ? dayStart(start) : NaN;
@@ -316,7 +346,7 @@ function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null;
             Pay <strong>{who}</strong> <strong>{money(value, token)}</strong> {cadence(first, periodMs(freq))}. First payday {dateShort(first)}.
           </p>
         )}
-        <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : `Add ${name.trim() ? name.trim().split(" ")[0] : "person"}`}</button>
+        <button className="btn btn-primary" disabled={blocked}>{label(`Add ${name.trim() ? name.trim().split(" ")[0] : "person"}`)}</button>
       </form>
       {result}
     </section>
@@ -328,7 +358,7 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
   const [touched, setTouched] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   useEffect(() => setConfirmed(false), [payroll?.id]);
-  const { busy, run, result } = useAction("Payroll funded.");
+  const { blocked: sending, label, run, result } = useAction("Payroll funded.");
   const value = parseMoney(amount, token);
   const err = value ? null : "Enter an amount, like 1000.";
   const blocked = payroll ? fundBlocked(payroll, confirmed) : null;
@@ -385,7 +415,7 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
             {!token.dollars && <span aria-hidden>ADA</span>}
           </div>
         </Field>
-        <button className="btn btn-primary" disabled={busy}>{busy ? "Check your wallet…" : "Add funds"}</button>
+        <button className="btn btn-primary" disabled={sending}>{label("Add funds")}</button>
       </form>
       {payroll && !payroll.mine && (
         <label className="confirm">
@@ -480,6 +510,7 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
           try {
             setTx(await getTestDollars(conn.address));
             onGot();
+            refreshAll(); // the header balance too
           } catch (e) {
             setError((e as Error).message);
           } finally {
@@ -517,7 +548,8 @@ export default function PayrollScreen({ conn }: { conn: Connected | null }) {
       })
       .catch((e) => setLoadErr(plainError(e)));
   };
-  useEffect(reload, [conn]);
+  const { version } = useSync();
+  useEffect(reload, [conn, version]);
   useEffect(() => {
     if (payroll) setToken(payroll.token);
   }, [payroll?.id]);

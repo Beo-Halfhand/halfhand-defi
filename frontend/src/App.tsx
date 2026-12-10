@@ -4,13 +4,15 @@ import { BrowserWallet } from "@meshsdk/core";
 import { chainSource, providerIsPreprod } from "./lib/chain";
 import { plainError } from "./lib/errors";
 import { FAUCET_URL } from "./lib/format";
-import { demoMode, launching, paymentsLive } from "./lib/payday";
+import { demoMode, launching, payday, paymentsLive } from "./lib/payday";
+import { shortAddress } from "./lib/people";
+import { useSync } from "./lib/sync";
 import { money, tokenById } from "./lib/tokens";
-import { checkPreprod, INSTALL_LINKS, installedWallets, type WalletInfo } from "./lib/wallet";
+import { checkPreprod, INSTALL_LINKS, installedWallets, type Balance, type WalletInfo } from "./lib/wallet";
 import History from "./screens/PaymentHistory";
 import MyPayScreen from "./screens/MyPay";
 import PayrollScreen from "./screens/Payroll";
-import { Details, Notice } from "./ui";
+import { Details, Notice, SwitchAccountsHelp } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";
 const TABS: { id: Tab; label: string }[] = [
@@ -19,7 +21,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "history", label: "Payment history" },
 ];
 
-export type Connected = { wallet: BrowserWallet; name: string; address: string; lovelace: bigint };
+export type Connected = { wallet: BrowserWallet; name: string; address: string };
 
 const tabFromHash = (): Tab => {
   const h = location.hash.replace("#", "") as Tab;
@@ -33,6 +35,25 @@ export default function App() {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
+  const [balance, setBalance] = useState<Balance | null>(null);
+  const { pending, version } = useSync();
+
+  // The header balance, read from the chain on connect and after every transaction.
+  useEffect(() => {
+    if (!conn) {
+      setBalance(null);
+      return;
+    }
+    let live = true;
+    payday
+      .balance(conn.wallet)
+      .catch(async () => ({ lovelace: BigInt(await conn.wallet.getLovelace()), dollars: 0n }))
+      .then((b) => live && setBalance(b))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [conn, version]);
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -57,8 +78,7 @@ export default function App() {
         return;
       }
       const address = await wallet.getChangeAddress();
-      const lovelace = BigInt(await wallet.getLovelace());
-      setConn({ wallet, name: w.name, address, lovelace });
+      setConn({ wallet, name: w.name, address });
     } catch (e) {
       setError(plainError(e));
     } finally {
@@ -81,7 +101,14 @@ export default function App() {
             <span className="tagline">Payroll your team can check</span>
           </div>
         </div>
-        <span className="badge" title="Cardano Preprod test network. Test money only.">Test mode</span>
+        <div className="top-right">
+          {conn && (
+            <span className="addr-chip mono" title={conn.address} data-testid="header-address">
+              {shortAddress(conn.address)}
+            </span>
+          )}
+          <span className="badge" title="Cardano Preprod test network. Test money only.">Test mode</span>
+        </div>
       </header>
 
       <main className="main">
@@ -96,6 +123,11 @@ export default function App() {
             Setup needed: the network connection isn't the Preprod test network. Check the key in <code>.env</code>, then restart <code>just frontend</code>.
           </Notice>
         )}
+        {pending && (
+          <Notice tone="info">
+            Confirming on chain… The network has accepted it. Every screen updates once it's recorded, usually within a minute.
+          </Notice>
+        )}
         {demoMode && <Notice tone="warn">Example data. These people and payments aren't real.</Notice>}
         {launching && !demoMode && (
           <Notice tone="info">Payday is launching on the test network. Payments switch on in a minute or two; restart the app then.</Notice>
@@ -108,17 +140,24 @@ export default function App() {
           {conn ? (
             <div className="wallet-row">
               <div className="wallet-meta">
-                <strong>Wallet connected</strong>
-                <span className="muted small">{conn.name} · {money(conn.lovelace, tokenById("ada"))}</span>
+                <strong>Signed in with your wallet</strong>
+                <span className="muted small" data-testid="wallet-balance">
+                  {conn.name} · {shortAddress(conn.address)} ·{" "}
+                  {balance
+                    ? money(balance.lovelace, tokenById("ada")) + (balance.dollars > 0n ? ` · ${money(balance.dollars, tokenById("usdcx"))}` : "")
+                    : "reading balance…"}
+                </span>
               </div>
               <button className="btn btn-ghost btn-small" onClick={() => setConn(null)}>Disconnect</button>
               <Details rows={[["Your wallet address", conn.address]]} />
+              <SwitchAccountsHelp />
             </div>
           ) : (
             <>
-              <h2>Connect your wallet to pay or get paid</h2>
+              <h2>Sign in with your wallet</h2>
               <p className="muted small">
-                First time? A wallet is a free app that holds your money and asks you before anything is paid. Lace and Eternl both work.
+                Your wallet is your sign-in: no email, no password. First time? A wallet is a free app that holds your money and asks you
+                before anything is paid. Lace and Eternl both work.
               </p>
               {wallets.length > 0 ? (
                 <div className="wallet-list">
