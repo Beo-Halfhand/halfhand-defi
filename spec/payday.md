@@ -212,6 +212,12 @@ Off-chain notes:
   or run their script before adding them.
 - Pots are found by NFT. Before trusting one, check the `payday` parameters
   point at the genuine fee settings.
+- Build only from wallet UTxOs the chain confirms are unspent at their
+  address (off-chain `payer.ts`). A browser wallet can list a coin the ledger
+  doesn't have (already spent, or the collateral return of a transaction
+  whose scripts passed, which is never created); the builder's local script
+  check passes it, and the ledger refuses the transaction with
+  `BadInputsUTxO`, on every retry (preprod, 12-10).
 
 ## 7. Invariants
 

@@ -79,8 +79,14 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     try {
       await fn();
     } catch (e) {
-      const msg = String((e as Error)?.message ?? e) + " " + JSON.stringify((e as { details?: unknown })?.details ?? "");
+      const cause = (e as { cause?: unknown })?.cause;
+      const msg =
+        String((e as Error)?.message ?? e) +
+        " " +
+        JSON.stringify((e as { details?: unknown })?.details ?? "") +
+        (cause === undefined ? "" : " cause: " + (typeof cause === "string" ? cause : String((cause as Error)?.message ?? JSON.stringify(cause))));
       console.log("refused as expected:", msg.slice(0, 300));
+      if (cause !== undefined) console.log("  ledger said:", msg.slice(msg.indexOf(" cause: ") + 8, msg.indexOf(" cause: ") + 900));
       return msg;
     }
     throw new Error("expected the transaction to be refused, but it went through");
@@ -338,6 +344,66 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     // Nothing more until the next payday.
     expect((await as("c").quote(id, 0)).owed).toBe(0n);
   }, 240_000);
+
+  it("funds a pdUSD payroll end to end from a wallet that lists a coin the ledger doesn't have (12-10 preprod), then the person claims", async () => {
+    // Preprod, 12-10: setup (a Plutus tx) succeeded, so its collateral return
+    // output was never created, yet the team's wallet listed it as a coin.
+    // The deposit picked it as collateral, passed Mesh's local script check,
+    // was signed, and the ledger refused it, twice. Here: the same shape on a
+    // real node, first built from the wallet's list as given (refused), then
+    // the default way, from coins the chain confirms (lands), through a claim.
+    const DAY = 86_400_000;
+    const WEEK = 7 * DAY;
+    const WEEKLY = 100n * DOLLAR;
+    const pdUSD = { policy: unit.slice(0, 56), name: unit.slice(56) };
+    const team = { members: [keyHashOf(addr.a)], threshold: 1 };
+    const payees = [{ address: addr.c, amount: WEEKLY, start: Date.now() - 8 * DAY, period: WEEK, claimed: 0n, end: null }];
+    const created = await as("a").createPot({ team, unit: pdUSD, deposit: 0n, payees, signers: team.members });
+    await send(created.built);
+    const id = created.potId;
+
+    // The setup tx's collateral return: real only if its script had failed.
+    const ret = created.built.collateral?.return;
+    const phantomRef = ret ? { txHash: ret.txHash, outputIndex: ret.outputIndex } : { txHash: created.built.txHash, outputIndex: created.built.outputs.length };
+    expect(await provider.fetchUTxOs(phantomRef.txHash)).not.toContainEqual(expect.objectContaining({ input: phantomRef }));
+    const phantom = { input: phantomRef, output: { address: addr.a, amount: [{ unit: "lovelace", quantity: "4514765" }] } };
+    const phantomKey = `${phantomRef.txHash}#${phantomRef.outputIndex}`;
+    const listsPhantom = new Proxy(w.a, {
+      get(t, prop) {
+        const v = Reflect.get(t, prop, t);
+        if (typeof v !== "function") return v;
+        if (prop === "getUtxos") return async () => [...(await t.getUtxos()), phantom];
+        return v.bind(t);
+      },
+    });
+    const uses = (b: BuiltTx) =>
+      [...b.inputs, ...(b.collateral?.inputs ?? [])].some((i) => `${i.txHash}#${i.outputIndex}` === phantomKey);
+
+    // 1. As the app built it on 12-10: the wallet's list taken as given.
+    const asGiven = new PaydayContract({ provider, network, networkId: 0, wallet: listsPhantom, deployment: dep, upperMs: UPPER, trustWalletUtxos: true });
+    const doomed = await asGiven.topUp(id, 300n * DOLLAR);
+    expect(uses(doomed)).toBe(true);
+    const why = await refused(() => send(doomed));
+    expect(why).toMatch(/BadInputs/);
+    expect((await as("a").pot(id)).balance).toBe(0n);
+
+    // 2. The default now: only coins the chain confirms.
+    const heard: string[] = [];
+    const checked = new PaydayContract({ provider, network, networkId: 0, wallet: listsPhantom, deployment: dep, upperMs: UPPER, onUnconfirmedUtxos: (r) => heard.push(...r) });
+    const deposit = await checked.topUp(id, 300n * DOLLAR);
+    expect(uses(deposit)).toBe(false);
+    expect(heard).toContain(phantomKey);
+    await send(deposit);
+    expect((await as("a").pot(id)).balance).toBe(300n * DOLLAR);
+
+    // 3. The person claims the week they've earned, with Payday's fee.
+    const cBefore = await balance("c", unit);
+    const { built, amount, fee } = await as("c").claim(id, 0);
+    await send(built);
+    expect(amount).toBe(WEEKLY);
+    expect(await balance("c", unit)).toBe(cBefore + WEEKLY);
+    expect((await as("a").pot(id)).balance).toBe(300n * DOLLAR - WEEKLY - fee);
+  }, 300_000);
 
   it("withdraws what nobody is owed", async () => {
     const pot = await as("a").pot(potId);

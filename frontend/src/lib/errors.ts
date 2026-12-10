@@ -2,7 +2,68 @@
 // CIP-30 wallets reject with { code, info }; providers with HTTP statuses;
 // Mesh with Error messages. People should never see a stack trace or "[object Object]".
 
+// The ledger's own failure names, in plain words. Matched against the text the
+// provider returns when it refuses a transaction (a cardano-node ApplyTxError).
+const LEDGER_REASONS: [RegExp, string][] = [
+  [/BadInputsUTxO/, "your wallet offered a coin the network doesn't have: already spent, or one your wallet counts by mistake"],
+  [/ValueNotConservedUTxO/, "the amounts going in and out didn't add up"],
+  [/FeeTooSmallUTxO/, "the network fee was too small"],
+  [/InsufficientCollateral|NoCollateralInputs|CollateralContainsNonADA|IncorrectTotalCollateralField/, "your wallet's safety deposit (collateral) wasn't enough"],
+  [/OutsideValidityIntervalUTxO/, "it was signed too late: its time window had closed"],
+  [/MissingVKeyWitnessesUTXOW|MissingRequiredSigners/, "a required signature was missing"],
+  [/OutputTooSmallUTxO|BabbageOutputTooSmallUTxO/, "one of its payments carried too little ADA"],
+  [/PPViewHashesDontMatch/, "its script data didn't match the network's current settings"],
+  [/MaxTxSizeUTxO/, "the transaction was too large"],
+  [/ExUnitsTooBigUTxO/, "Payday's contract needed more computing than the network allows"],
+  [/ScriptFailure|PlutusFailure|ValidationTagMismatch|FailedUnexpectedly|ScriptWitnessNotValidatingUTXOW/, "Payday's contract refused it"],
+];
+// Each failure the node lists, e.g. "ConwayUtxowFailure (UtxoFailure (BadInputsUTxO …))" → BadInputsUTxO.
+const LEDGER_NAME = /(?:Utxo|Utxow|Utxos)Failure \(?(?!(?:Conway)?Utx)([A-Z][A-Za-z]+)/g;
+const LEDGER_NAME_LOOSE = /\b([A-Z][A-Za-z]+(?:UTxO|UTXOW))\b/g;
+
+/** The ledger's text inside a refused submit: Mesh keeps the provider's answer as the error's `cause`. */
+function ledgerText(cause: unknown): string {
+  if (cause === undefined || cause === null) return "";
+  let text = typeof cause === "string" ? cause : String((cause as Error)?.message ?? "");
+  if (!text) {
+    try {
+      text = JSON.stringify(cause);
+    } catch {
+      text = "";
+    }
+  }
+  try {
+    const j = JSON.parse(text) as { data?: { message?: unknown; error?: unknown } | string; message?: unknown };
+    const d = j?.data;
+    const inner = typeof d === "string" ? d : d?.message ?? d?.error ?? j?.message;
+    if (inner) text = typeof inner === "string" ? inner : JSON.stringify(inner);
+  } catch {
+    /* not JSON: use as is */
+  }
+  return text;
+}
+
+/** "The network refused this payment: <why>." for a submit the ledger turned down, else null. */
+export function ledgerRefusal(err: unknown): string | null {
+  const e = err as { code?: string; cause?: unknown };
+  if (e?.code !== "REJECTED") return null;
+  const text = ledgerText(e.cause);
+  const found = [...text.matchAll(LEDGER_NAME), ...text.matchAll(LEDGER_NAME_LOOSE)].map((m) => m[1]);
+  const names = [...new Set(found)].filter((n) => !/^(Conway)?Utx(o|ow|os)Failure$/.test(n));
+  const why = LEDGER_REASONS.find(([re]) => re.test(text))?.[1];
+  const shown = names.length ? names.slice(0, 5).join(", ") : text.replace(/\s+/g, " ").slice(0, 160);
+  return (
+    `The network refused this payment${why ? `: ${why}` : ""}. Nothing was sent and no money moved. ` +
+    "Refresh the page before you try again, so the app reads your wallet afresh; don't press the button again until then." +
+    (shown ? ` (Ledger: ${shown})` : "")
+  );
+}
+
 export function plainError(err: unknown): string {
+  const refusal = ledgerRefusal(err);
+  if (refusal) return refusal;
+  if ((err as { code?: string })?.code === "SUBMIT_FAILED")
+    return "We couldn't tell whether the network took this payment. Don't press the button again: wait two minutes, then refresh. If the balance changed, it went through.";
   const e = err as { code?: number; info?: string; message?: string; status?: number; response?: { status?: number; data?: unknown } };
   const text = String(e?.info ?? e?.message ?? (typeof err === "string" ? err : "")).trim();
   const lower = text.toLowerCase();

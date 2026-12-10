@@ -1,7 +1,7 @@
 import { deserializeAddress } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { approverAddress, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
+import { approverAddress, approverShown, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 
 const ME = "ab".repeat(28);
 const STRANGER = "cd".repeat(28);
@@ -62,5 +62,29 @@ describe("funding", () => {
 
   it("asks you to set up a payroll when none is open", () => {
     expect(fundBlocked(null, true)).toMatch(/Set up your payroll first/);
+  });
+});
+
+describe("approverShown: the address that was entered, not one rebuilt from the key", () => {
+  // Made-up keys. An approver entered a base address (addr_test1q…); the payroll card showed the plain one (addr_test1v…).
+  const ENTERED = "addr_test1qpdp0sx7tgtuphj6zlqdukshcr09597qmedp0sx7tgtuphh85xcv9eapkrpw0gdsctn6rvxzu7smpsh85xcv9eapkrpq30d9ff";
+  const KEY = "5a17c0de5a17c0de5a17c0de5a17c0de5a17c0de5a17c0de5a17c0de";
+
+  it("the stored key is the entered address's signing key (stored right)", () => {
+    expect(keyOf(ENTERED)).toBe(KEY);
+  });
+
+  it("shows the entered address when this browser knows it", () => {
+    expect(approverShown(KEY, [ENTERED])).toBe(ENTERED);
+  });
+
+  it("falls back to the key's plain address (no stake part) when it doesn't", () => {
+    const plain = approverShown(KEY, []);
+    expect(plain.startsWith("addr_test1v")).toBe(true);
+    expect(keyOf(plain)).toBe(KEY);
+  });
+
+  it("skips addresses of other keys and things that aren't addresses", () => {
+    expect(approverShown(KEY, ["not an address", null, undefined, approverAddress("11".repeat(28)), ENTERED])).toBe(ENTERED);
   });
 });

@@ -25,3 +25,19 @@ export const displayName = (address: string, given?: string | null) =>
 
 /** "addr_test1…abcd": how a wallet shows in the public payment history. */
 export const publicWallet = (a: string) => (a.length > 16 ? `${a.slice(0, 10)}…${a.slice(-4)}` : a);
+
+// Approver addresses as entered at setup. The contract keeps only each one's
+// signing key; this browser remembers the full address to show it again.
+const APPROVERS = "payday.approverAddresses";
+export function knownApproverAddresses(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(APPROVERS) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+export function rememberApproverAddresses(addresses: string[]) {
+  const all = [...new Set([...knownApproverAddresses(), ...addresses.map((a) => a.trim()).filter(Boolean)])];
+  localStorage.setItem(APPROVERS, JSON.stringify(all));
+}

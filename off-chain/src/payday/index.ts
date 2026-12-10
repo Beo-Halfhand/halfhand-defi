@@ -3,4 +3,5 @@ export * from "./data.js";
 export * from "./rules.js";
 export * from "./scripts.js";
 export * from "./contract.js";
+export * from "./payer.js";
 export * from "./history.js";

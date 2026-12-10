@@ -2,9 +2,9 @@ import type { BrowserWallet } from "@meshsdk/core";
 import { keyHashOf, owed, PaydayContract, payments, type Pot } from "payday-off-chain";
 
 import { chainGet, provider } from "./chain";
-import { nameFor, rememberName } from "./people";
+import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberName } from "./people";
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
-import { approverAddress, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
+import { approverShown, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { tokenByUnit, type Token } from "./tokens";
 
@@ -47,7 +47,7 @@ export type Payroll = {
   balance: bigint;
   /** Approvers' signing keys. */
   approvers: string[];
-  /** The same approvers as preprod addresses (no stake part), to show. */
+  /** The same approvers as addresses to show: as entered at setup when this browser knows it, else the key's plain address. */
   approverAddresses: string[];
   approvalsNeeded: number;
   people: Person[];
@@ -97,7 +97,15 @@ function contractFor(wallet: BrowserWallet | null): PaydayContract {
   if (!record) throw notLive();
   // Reading needs no wallet; any object with a change address will do until one connects.
   const w = wallet ?? ({ getChangeAddress: async () => "" } as never);
-  return new PaydayContract({ provider, network: "preprod", networkId: 0, wallet: w, record });
+  return new PaydayContract({
+    provider,
+    network: "preprod",
+    networkId: 0,
+    wallet: w,
+    record,
+    // The contract builds only from coins the network confirms (off-chain payer.ts); say which were left out.
+    onUnconfirmedUtxos: (refs) => console.warn(`Payday left out ${refs.length} coin(s) your wallet lists but the network doesn't have: ${refs.join(", ")}`),
+  });
 }
 
 async function myKeyHash(w: BrowserWallet) {
@@ -131,7 +139,7 @@ function toPayroll(p: Pot, mine: boolean): Payroll {
     token,
     balance: p.balance,
     approvers: p.datum.team.members,
-    approverAddresses: p.datum.team.members.map(approverAddress),
+    approverAddresses: p.datum.team.members.map((k) => approverShown(k, knownApproverAddresses())),
     approvalsNeeded: p.datum.team.threshold,
     mine,
     people: p.datum.payees.map((x, index) => ({
@@ -186,6 +194,7 @@ export const payday = {
     const { built, potId } = await c.createPot({ team: { members, threshold: p.approvalsNeeded }, unit, deposit: 0n, payees: toPayees(people), signers: [me] });
     const hash = await signSendConfirm(built);
     rememberPotName(potId, p.name);
+    rememberApproverAddresses(p.approvers);
     for (const x of people) rememberName(x.address, x.name);
     return hash;
   },

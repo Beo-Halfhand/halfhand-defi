@@ -48,6 +48,7 @@ import {
   type PotDatum,
   type Team,
 } from "./data.js";
+import { onChainPayer } from "./payer.js";
 import { claimable, earned, MAX_MEMBERS, MAX_PAYEES, withdrawable } from "./rules.js";
 import {
   LANGUAGE_VERSION,
@@ -142,6 +143,15 @@ export type PaydayInput = {
   clock?: () => number;
   /** Upper validity bound, ms ahead of now (default 2 minutes). */
   upperMs?: number;
+  /**
+   * Build from the wallet's UTxOs exactly as it reports them. Off by default:
+   * the wallet's UTxOs are first checked against the provider (see payer.ts),
+   * so a coin the ledger doesn't have is never put in a transaction. Tests set
+   * it to show what happens without the check.
+   */
+  trustWalletUtxos?: boolean;
+  /** Told the refs of wallet UTxOs left out because the chain doesn't have them. */
+  onUnconfirmedUtxos?: (refs: string[]) => void;
 };
 
 export class PaydayContract {
@@ -157,7 +167,10 @@ export class PaydayContract {
 
   constructor(input: PaydayInput) {
     this.provider = input.provider;
-    this.wallet = input.wallet;
+    this.wallet =
+      typeof input.wallet === "object" && input.wallet !== null && !input.trustWalletUtxos
+        ? onChainPayer(input.wallet, (a) => input.provider.fetchAddressUTxOs(a), input.onUnconfirmedUtxos)
+        : input.wallet;
     this.networkId = input.networkId;
     this.deployment = input.deployment;
     this.clock = input.clock ?? Date.now;

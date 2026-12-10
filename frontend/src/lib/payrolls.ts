@@ -16,6 +16,23 @@ export const NOT_MINE_LABEL = "Someone added you as an approver";
  */
 export const approverAddress = (keyHash: string): string => serializeAddressObj(pubKeyAddress(keyHash), 0);
 
+/**
+ * How an approver is shown: the contract stores only their signing key, so
+ * show the address someone actually entered or connected with that key (a
+ * base address, stake part included), else the key's plain address.
+ */
+export function approverShown(keyHash: string, known: (string | null | undefined)[]): string {
+  for (const a of known) {
+    if (!a) continue;
+    try {
+      if (keyOf(a) === keyHash) return a;
+    } catch {
+      /* not an address: skip */
+    }
+  }
+  return approverAddress(keyHash);
+}
+
 /** The signing key of an address, to compare approvers with the connected wallet. */
 export const keyOf = (address: string): string => deserializeAddress(address).pubKeyHash;
 

@@ -415,7 +415,8 @@ function Approvers({ payroll, conn }: { payroll: Payroll; conn: Connected | null
       <ul className="small mono">
         {payroll.approvers.map((k, i) => (
           <li key={k}>
-            {payroll.approverAddresses[i]}
+            {/* Yours: the address you're connected with (the contract keeps only its key). */}
+            {k === me && conn ? conn.address : payroll.approverAddresses[i]}
             {k === me ? " (you)" : ""}
           </li>
         ))}
