@@ -190,12 +190,37 @@ function readSigningKey(path: string): string {
   return cborHex;
 }
 
-/** The env's signing wallet (seed phrase, else the deployer key file) on its provider. */
+type AddressType = "payment" | "enterprise";
+
+/**
+ * A wallet for a cardano-cli payment key. Its address is the plain
+ * (enterprise) one `cardano-cli address build --payment-verification-key-file`
+ * gives. MeshWallet's own `cli` wallet uses a base address whose stake part
+ * comes from no key anyone holds, so funds sent to the key's real address
+ * look missing. Every method that picks an address defaults to the plain one.
+ */
+export class KeyFileWallet extends MeshWallet {
+  override getChangeAddress(addressType: AddressType = "enterprise") { return super.getChangeAddress(addressType); }
+  override getChangeAddressHex(addressType: AddressType = "enterprise") { return super.getChangeAddressHex(addressType); }
+  override getCollateral(addressType: AddressType = "enterprise") { return super.getCollateral(addressType); }
+  override getCollateralHex(addressType: AddressType = "enterprise") { return super.getCollateralHex(addressType); }
+  override getCollateralUnspentOutput(addressType: AddressType = "enterprise"): ReturnType<MeshWallet["getCollateralUnspentOutput"]> { return super.getCollateralUnspentOutput(addressType); }
+  override getUsedUTxOs(addressType: AddressType = "enterprise"): ReturnType<MeshWallet["getUsedUTxOs"]> { return super.getUsedUTxOs(addressType); }
+  override getUtxos(addressType: AddressType = "enterprise") { return super.getUtxos(addressType); }
+  override getUtxosHex(addressType: AddressType = "enterprise") { return super.getUtxosHex(addressType); }
+  override getUsedAddress(addressType: AddressType = "enterprise"): ReturnType<MeshWallet["getUsedAddress"]> { return super.getUsedAddress(addressType); }
+  override getUnspentOutputs(addressType: AddressType = "enterprise"): ReturnType<MeshWallet["getUnspentOutputs"]> { return super.getUnspentOutputs(addressType); }
+}
+
+/**
+ * The env's signing wallet on its provider: a seed phrase (its normal base
+ * address), else the deployer key file (its plain cardano-cli address).
+ */
 export async function walletFromEnv(env: PaydayEnv, provider: ChainProvider): Promise<MeshWallet> {
-  const key = env.mnemonic.length
-    ? ({ type: "mnemonic", words: env.mnemonic } as const)
-    : ({ type: "cli", payment: readSigningKey(resolve(here, "..", "..", env.skeyPath!)) } as const);
-  const wallet = new MeshWallet({ networkId: env.networkId, fetcher: provider, submitter: provider, key });
+  const options = { networkId: env.networkId, fetcher: provider, submitter: provider };
+  const wallet = env.mnemonic.length
+    ? new MeshWallet({ ...options, key: { type: "mnemonic", words: env.mnemonic } })
+    : new KeyFileWallet({ ...options, key: { type: "cli", payment: readSigningKey(resolve(here, "..", "..", env.skeyPath!)) } });
   await wallet.init();
   return wallet;
 }
