@@ -10,7 +10,9 @@ use aiken/collection/list
 use aiken/fuzz
 use aiken/interval
 use aiken/primitive/bytearray
-use cardano/address.{Address, Inline, VerificationKey, from_verification_key}
+use cardano/address.{
+  Address, Inline, StakeCredential, VerificationKey, from_verification_key,
+}
 use cardano/assets.{Assets}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
@@ -1579,4 +1581,266 @@ test fee_change_proposal_with_a_day_notice() {
 test fee_settings_with_short_delay_fails() fail {
   // A deployment with no delay would let a fee rise apply instantly.
   settings_spend(0, Propose { out_ix: 0 }, propose_tx(0))
+}
+
+// ---------------------------------------------------------------- stake credential pinning
+//
+// The pot's continuing output must keep the pot's FULL address, stake part
+// included (`expect_continuation` in payday.ak: `cont.address ==
+// own_output.address`). Otherwise whoever builds a claim or top-up could put
+// their own stake key on the pot and collect the staking rewards on its ADA.
+// Every action that keeps the pot alive is checked four ways: honest on a
+// staked pot (passes), stake hijacked from an unstaked pot, stake swapped on
+// a staked pot, and stake stripped (all fail). Close burns the NFT and leaves
+// no pot, so it has no continuing output to hijack.
+
+fn thief_stake() -> Option<StakeCredential> {
+  Some(Inline(VerificationKey(carol_key)))
+}
+
+fn team_stake() -> Option<StakeCredential> {
+  Some(Inline(VerificationKey(m1)))
+}
+
+fn pot_staked_with(stake: Option<StakeCredential>) -> Address {
+  Address { ..pot_address(), stake_credential: stake }
+}
+
+/// Put the pot input at `input_at` and the continuing pot output at
+/// `output_at`; nothing else in the transaction changes.
+fn relocate(
+  self: Transaction,
+  input_at: Address,
+  output_at: Address,
+) -> Transaction {
+  Transaction {
+    ..self,
+    inputs: list.map(
+      self.inputs,
+      fn(i) {
+        if i.output.address == pot_address() {
+          Input { ..i, output: Output { ..i.output, address: input_at } }
+        } else {
+          i
+        }
+      },
+    ),
+    outputs: list.map(
+      self.outputs,
+      fn(o) {
+        if o.address == pot_address() {
+          Output { ..o, address: output_at }
+        } else {
+          o
+        }
+      },
+    ),
+  }
+}
+
+fn keep_stake(self: Transaction) -> Transaction {
+  relocate(self, pot_staked_with(team_stake()), pot_staked_with(team_stake()))
+}
+
+fn hijack_unstaked(self: Transaction) -> Transaction {
+  relocate(self, pot_address(), pot_staked_with(thief_stake()))
+}
+
+fn swap_stake(self: Transaction) -> Transaction {
+  relocate(self, pot_staked_with(team_stake()), pot_staked_with(thief_stake()))
+}
+
+fn strip_stake(self: Transaction) -> Transaction {
+  relocate(self, pot_staked_with(team_stake()), pot_address())
+}
+
+// Claim (the claimant builds the transaction)
+test staked_pot_claim_keeps_stake() {
+  claim(300 * ada, keep_stake(claim_tx(300 * ada)))
+}
+
+test claim_hijacks_pot_stake_fails() fail {
+  claim(300 * ada, hijack_unstaked(claim_tx(300 * ada)))
+}
+
+test claim_swaps_pot_stake_fails() fail {
+  claim(300 * ada, swap_stake(claim_tx(300 * ada)))
+}
+
+test claim_strips_pot_stake_fails() fail {
+  claim(300 * ada, strip_stake(claim_tx(300 * ada)))
+}
+
+// Top-up (any one member builds it)
+test staked_pot_top_up_keeps_stake() {
+  spend(base_datum(), TopUp, keep_stake(top_up_tx(base_datum(), 500 * ada)))
+}
+
+test top_up_hijacks_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    TopUp,
+    hijack_unstaked(top_up_tx(base_datum(), 500 * ada)),
+  )
+}
+
+test top_up_swaps_pot_stake_fails() fail {
+  spend(base_datum(), TopUp, swap_stake(top_up_tx(base_datum(), 500 * ada)))
+}
+
+test top_up_strips_pot_stake_fails() fail {
+  spend(base_datum(), TopUp, strip_stake(top_up_tx(base_datum(), 500 * ada)))
+}
+
+// Withdraw
+test staked_pot_withdraw_keeps_stake() {
+  spend(base_datum(), Withdraw, keep_stake(withdraw_tx(650 * ada, [m1, m2])))
+}
+
+test withdraw_hijacks_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    Withdraw,
+    hijack_unstaked(withdraw_tx(650 * ada, [m1, m2])),
+  )
+}
+
+test withdraw_swaps_pot_stake_fails() fail {
+  spend(base_datum(), Withdraw, swap_stake(withdraw_tx(650 * ada, [m1, m2])))
+}
+
+test withdraw_strips_pot_stake_fails() fail {
+  spend(base_datum(), Withdraw, strip_stake(withdraw_tx(650 * ada, [m1, m2])))
+}
+
+// Stop pay (cancel)
+test staked_pot_cancel_keeps_stake() {
+  spend(
+    base_datum(),
+    CancelPayee { index: 0, end: 1_400 },
+    keep_stake(cancel_tx(1_400, [m1, m2])),
+  )
+}
+
+test cancel_hijacks_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    CancelPayee { index: 0, end: 1_400 },
+    hijack_unstaked(cancel_tx(1_400, [m1, m2])),
+  )
+}
+
+test cancel_swaps_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    CancelPayee { index: 0, end: 1_400 },
+    swap_stake(cancel_tx(1_400, [m1, m2])),
+  )
+}
+
+test cancel_strips_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    CancelPayee { index: 0, end: 1_400 },
+    strip_stake(cancel_tx(1_400, [m1, m2])),
+  )
+}
+
+// Remove a settled payee
+test staked_pot_remove_keeps_stake() {
+  spend(
+    settled_alice(),
+    RemovePayee { index: 0 },
+    keep_stake(remove_tx(settled_alice(), [m1, m3], 2_000)),
+  )
+}
+
+test remove_hijacks_pot_stake_fails() fail {
+  spend(
+    settled_alice(),
+    RemovePayee { index: 0 },
+    hijack_unstaked(remove_tx(settled_alice(), [m1, m3], 2_000)),
+  )
+}
+
+test remove_swaps_pot_stake_fails() fail {
+  spend(
+    settled_alice(),
+    RemovePayee { index: 0 },
+    swap_stake(remove_tx(settled_alice(), [m1, m3], 2_000)),
+  )
+}
+
+test remove_strips_pot_stake_fails() fail {
+  spend(
+    settled_alice(),
+    RemovePayee { index: 0 },
+    strip_stake(remove_tx(settled_alice(), [m1, m3], 2_000)),
+  )
+}
+
+// Add a payee
+test staked_pot_add_payee_keeps_stake() {
+  spend(
+    base_datum(),
+    AddPayee { payee: carol() },
+    keep_stake(add_tx(carol(), [m1, m2])),
+  )
+}
+
+test add_payee_hijacks_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    AddPayee { payee: carol() },
+    hijack_unstaked(add_tx(carol(), [m1, m2])),
+  )
+}
+
+test add_payee_swaps_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    AddPayee { payee: carol() },
+    swap_stake(add_tx(carol(), [m1, m2])),
+  )
+}
+
+test add_payee_strips_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    AddPayee { payee: carol() },
+    strip_stake(add_tx(carol(), [m1, m2])),
+  )
+}
+
+// Change the team
+test staked_pot_update_team_keeps_stake() {
+  spend(
+    base_datum(),
+    UpdateTeam { team: new_team() },
+    keep_stake(team_tx(new_team(), [m1, m2, carol_key])),
+  )
+}
+
+test update_team_hijacks_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    UpdateTeam { team: new_team() },
+    hijack_unstaked(team_tx(new_team(), [m1, m2, carol_key])),
+  )
+}
+
+test update_team_swaps_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    UpdateTeam { team: new_team() },
+    swap_stake(team_tx(new_team(), [m1, m2, carol_key])),
+  )
+}
+
+test update_team_strips_pot_stake_fails() fail {
+  spend(
+    base_datum(),
+    UpdateTeam { team: new_team() },
+    strip_stake(team_tx(new_team(), [m1, m2, carol_key])),
+  )
 }

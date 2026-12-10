@@ -41,7 +41,7 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 | Hostile team change | Old **and** new N-of-M must sign | `update_team_without_old_quorum_fails` |
 | Token spam bloats the pot past ledger limits | Pot may hold only ADA, its unit and its NFT | `claim_spams_junk_token_into_pot_fails` |
 | Payee or member list grows until the pot can't be spent | At most 30 payees and 20 team members; a claim on a full pot uses ~16% of the tx memory budget | `add_payee_over_cap_fails`, `claim_last_payee_of_full_pot`, `create_with_too_many_members_fails` |
-| Pot redirected to an attacker's stake key | Continuation must keep the same full address | `claim_moves_pot_stake_credential_fails` |
+| Pot redirected to an attacker's stake key (whoever builds a claim, top-up or any other spend collects the pot's staking rewards) | Every spend that keeps the pot alive goes through `expect_continuation`, which requires `cont.address == own_output.address` (`payday.ak`): payment and stake credential both. Close leaves no pot. | `claim_moves_pot_stake_credential_fails`, and for each of claim, top-up, withdraw, cancel, remove, add payee and team change: `*_hijacks_pot_stake_fails`, `*_swaps_pot_stake_fails`, `*_strips_pot_stake_fails`, with `staked_pot_*_keeps_stake` showing a staked pot still works |
 | Outsiders tie up the pot with empty top-ups | Top-up needs a team member's signature and must add pay units | `top_up_by_outsider_fails`, `top_up_of_nothing_fails` |
 | Payee set to the pot itself | Payee addresses may not be the Payday script | `add_payee_paying_into_pot_fails` |
 
