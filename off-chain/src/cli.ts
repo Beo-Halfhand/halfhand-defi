@@ -1,11 +1,11 @@
 import { hasBundledBlueprint } from "./blueprint.js";
-import { connect, loadEnv, networkLine, parseTarget, readDeployment, resolveNetwork, waitForTx, walletFromEnv, writeDeployment, type ChainProvider, type PaydayEnv, type Target } from "./node.js";
+import { connect, loadEnv, networkLine, parseTarget, readLaunchRecord, resolveNetwork, waitForTx, walletFromEnv, type ChainProvider, type PaydayEnv, type Target } from "./node.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { mintTestDollar, PaydayContract } from "./payday/contract.js";
-import { resolveScripts, type Deployment } from "./payday/scripts.js";
+import type { LaunchRecord } from "./payday/scripts.js";
 import { TxBuilder } from "@meshsdk/core";
 
 // Payday operator commands. Reads ../.env (connection) and .env.local / .env
@@ -15,9 +15,11 @@ import { TxBuilder } from "@meshsdk/core";
 // "network: preprod via Blockfrost".
 //
 //   npm start                              status
-//   npx tsx src/cli.ts deploy <feeBps> <feeAddress>   fee settings + reference script
 //   npx tsx src/cli.ts mint-pdusd <whole dollars> [toAddress]
 //   npx tsx src/cli.ts pots                 list pots
+//
+// Launching Payday is the deploy component's job (just deploy-preprod); these
+// commands read the launch record it writes to ../deployments/<network>.json.
 
 let target: Target = "preprod";
 
@@ -43,33 +45,6 @@ async function confirm(built: { txHash: string; awaitInclusion: (o?: { timeoutMs
   await waitForTx(built, provider);
 }
 
-async function deploy(feeBps: string, feeAddress: string) {
-  const { env, provider, wallet, network, name } = await wire();
-  let dep = readDeployment(name);
-  if (!dep?.settings.utxo) {
-    const { built, deployment } = await PaydayContract.deploySettings({
-      provider, network, wallet, feeBps: Number(feeBps), feeAddress: feeAddress || (await wallet.getChangeAddress()), networkName: name,
-    });
-    await built.sign();
-    await built.submit();
-    await confirm(built, provider);
-    dep = deployment;
-    writeDeployment(dep);
-    console.log("Fee settings deployed.");
-  }
-  if (!dep.paydayRef) {
-    const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, deployment: dep });
-    const built = await c.publishReferenceScript();
-    await built.sign();
-    await built.submit();
-    await confirm(built, provider);
-    dep = { ...dep, paydayRef: { txHash: built.txHash, outputIndex: 0 } };
-    writeDeployment(dep);
-    console.log("Payday reference script published.");
-  }
-  printDeployment(dep);
-}
-
 /** Where the test dollar is recorded, next to the deploy component's launch record. */
 const pdusdPath = (name: string) => resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "deployments", `${name}.pdusd.json`);
 
@@ -89,21 +64,20 @@ async function mintPdusd(dollars: string, to?: string) {
 
 async function pots() {
   const { env, provider, wallet, network, name } = await wire();
-  const dep = readDeployment(name);
-  if (!dep) throw new Error(`Deploy first (no deployments/${name}.json).`);
-  const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, deployment: dep });
+  const record = readLaunchRecord(name);
+  if (!record) throw new Error(`Payday isn't launched on ${name}: no deployments/${name}.json (the deploy component writes it).`);
+  const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, record });
   for (const p of await c.pots())
     console.log(`${p.id}  team ${p.datum.team.threshold}-of-${p.datum.team.members.length}  payees ${p.datum.payees.length}  balance ${p.balance}`);
 }
 
-function printDeployment(dep: Deployment) {
-  // Addresses only need the testnet prefix; devnet and preprod share it.
-  const s = resolveScripts(dep, new TxBuilder({ network: "preprod" }));
-  console.log(`Settings policy id:  ${s.settingsPolicyId}`);
-  console.log(`Settings address:    ${s.settingsAddress}`);
-  console.log(`Payday script hash:  ${s.paydayHash}  (pot NFT policy id)`);
-  console.log(`Payday address:      ${s.paydayAddress}`);
-  console.log(`Reference script:    ${dep.paydayRef?.txHash}#${dep.paydayRef?.outputIndex}`);
+function printRecord(r: LaunchRecord) {
+  console.log(`Settings policy id:  ${r.settings.policyId}`);
+  console.log(`Settings address:    ${r.settings.address}`);
+  console.log(`Payday script hash:  ${r.pot.scriptHash}  (pot NFT policy id)`);
+  console.log(`Payday address:      ${r.pot.address}`);
+  console.log(`Reference script:    ${r.pot.referenceScriptUtxo}`);
+  console.log(`Protocol fee:        ${r.fee.bps} bps, to ${r.fee.address}`);
 }
 
 async function status() {
@@ -119,9 +93,10 @@ async function status() {
   console.log(networkLine(env.env));
   console.log(hasBundledBlueprint() ? "Blueprint bundled." : "No blueprint bundled: just -f ../on-chain/Justfile build");
   const name = env.env.target;
-  const dep = readDeployment(name);
-  console.log(`Network: ${name}. Deployment: ${dep ? "recorded" : "none yet (run deploy)"}.`);
-  if (dep) printDeployment(dep);
+  const record = readLaunchRecord(name);
+  const state = !record ? "not launched (the deploy component launches it)" : record.status === "pending" ? "launching" : "launched";
+  console.log(`Payday on ${name}: ${state}. Record: deployments/${name}.json`);
+  if (record) printRecord(record);
 }
 
 async function main() {
@@ -129,11 +104,12 @@ async function main() {
   target = parsed.target;
   const [cmd, ...args] = parsed.rest;
   const run: Record<string, () => Promise<void>> = {
-    deploy: () => deploy(args[0] ?? "100", args[1] ?? ""),
     "mint-pdusd": () => mintPdusd(args[0] ?? "100000", args[1]),
     pots,
   };
-  await (run[cmd ?? ""] ?? status)();
+  if (cmd === "deploy") throw new Error("Payday is launched by the deploy component: just deploy-preprod (from the project root).");
+  if (cmd && !run[cmd]) throw new Error(`Unknown command ${cmd}. Commands: mint-pdusd, pots (none: status).`);
+  await (cmd ? run[cmd] : status)();
 }
 
 main().catch((e) => {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +14,7 @@ import {
   type Target,
 } from "./chain.js";
 import { PaydayContract } from "./payday/contract.js";
-import type { Deployment } from "./payday/scripts.js";
+import type { Deployment, LaunchRecord } from "./payday/scripts.js";
 
 export { waitForTx } from "./chain.js";
 export type { ChainProvider, Target };
@@ -150,22 +150,15 @@ export function resolveNetwork(env: Pick<PaydayEnv, "target">, provider: ChainPr
   return networkFor(env.target, provider);
 }
 
-// Where deployments are recorded: off-chain/deployments/<network>.json. Public
-// facts only (script hashes, UTxO references, parameters); never keys.
+// The launch record the deploy component writes: ../deployments/<network>.json
+// at the project root. Public facts only (script hashes, addresses, UTxO
+// references, the fee); never keys. Off-chain only reads it.
 const here = dirname(fileURLToPath(import.meta.url));
-export const deploymentPath = (name: string) => resolve(here, "..", "deployments", `${name}.json`);
+export const launchRecordPath = (target: Target) => resolve(here, "..", "..", "deployments", `${target}.json`);
 
-export function readDeployment(name: string): Deployment | null {
-  const p = deploymentPath(name);
-  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as Deployment) : null;
-}
-
-export function writeDeployment(d: Deployment): string {
-  const p = deploymentPath(d.network);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p + ".tmp", JSON.stringify(d, null, 2) + "\n");
-  writeFileSync(p, readFileSync(p + ".tmp"));
-  return p;
+export function readLaunchRecord(target: Target): LaunchRecord | null {
+  const p = launchRecordPath(target);
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as LaunchRecord) : null;
 }
 
 /** Read a cardano-cli payment signing key file; only its cborHex is used, never printed. */
@@ -213,12 +206,13 @@ export async function walletFromEnv(env: PaydayEnv, provider: ChainProvider): Pr
 }
 
 /**
- * Wire up a provider (Yaci devnet or Demeter, per the environment), the
- * mnemonic wallet and a PaydayContract for a recorded deployment. The wallet
- * and the contract share one provider object on purpose (see the Justfile).
+ * Wire up a provider (per the environment), the signing wallet and a
+ * PaydayContract for the deploy component's launch record (or a deployment
+ * this code made itself, as the devnet tests do). The wallet and the contract
+ * share one provider object on purpose (see the Justfile).
  */
-export async function createPaydayFromEnv(options: { env: PaydayEnv; deployment: Deployment }) {
-  const { env, deployment } = options;
+export async function createPaydayFromEnv(options: { env: PaydayEnv; record?: LaunchRecord; deployment?: Deployment }) {
+  const { env, record, deployment } = options;
   const provider = await connect(env);
   const wallet = await walletFromEnv(env, provider);
   const contract = new PaydayContract({
@@ -226,6 +220,7 @@ export async function createPaydayFromEnv(options: { env: PaydayEnv; deployment:
     network: await resolveNetwork(env, provider),
     networkId: env.networkId,
     wallet,
+    record,
     deployment,
   });
   return { contract, wallet, provider };
