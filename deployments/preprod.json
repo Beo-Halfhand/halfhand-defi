@@ -1,0 +1,25 @@
+{
+  "network": "preprod",
+  "status": "confirmed",
+  "deployedAt": "2026-12-10T16:28:19.872Z",
+  "launchTx": "3fdd430949d9efb6fd81fd22dd06fe1d8d4489728c48a3da8c66c2736b3f5117",
+  "settings": {
+    "policyId": "1cf501d91d26424ba4e725cf426ca363425889fd7c499628a41e40e7",
+    "tokenNameHex": "7061796461792d666565",
+    "address": "addr_test1wqw02qwer5nyyjayuuju7snv5d35ykyfl47yn93g5s0ypeckxfv6z",
+    "utxo": "3fdd430949d9efb6fd81fd22dd06fe1d8d4489728c48a3da8c66c2736b3f5117#0"
+  },
+  "pot": {
+    "scriptHash": "e95f7088f1a4cae5cdb89f9ad05752ddc58af4211cbe512caa0b8dd5",
+    "policyId": "e95f7088f1a4cae5cdb89f9ad05752ddc58af4211cbe512caa0b8dd5",
+    "address": "addr_test1wr547uyg7xjv4ewdhz0e45zh2twutzh5yywtu5fv4g9cm4gwhn0z9",
+    "referenceScriptUtxo": "3fdd430949d9efb6fd81fd22dd06fe1d8d4489728c48a3da8c66c2736b3f5117#1",
+    "referenceScriptLockHash": "52dc3d43b6d2465e96109ce75ab61abe5e9c1d8a3c9ce6ff8a3af528"
+  },
+  "fee": {
+    "bps": 50,
+    "address": "addr_test1vpm2zlqj44h34w5d30p2zques0y0p2am2tfd53r0pm7mvgcul7ntr",
+    "changeDelayMs": 86400000,
+    "proposeAndApplyKeyHash": "76a17c12ad6f1aba8d8bc2a1039983c8f0abbb52d2da446f0efdb623"
+  }
+}

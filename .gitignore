@@ -8,11 +8,18 @@ dist/
 # Dependencies
 node_modules/
 
-# Environment
+# Environment: settings and secrets stay on your machine. Copy .env.example
+# to .env (the shared settings every component reads); off-chain/.env and
+# .env.local may hold a MNEMONIC.
+.env
 .env.local
-# The off-chain secrets file (MNEMONIC). The root .env is the shared
-# connection seam and is committed.
 off-chain/.env
+
+# Signing keys and addresses made by cardano-cli never belong in the repo.
+# deployments/ holds only public launch facts and is committed.
+*.skey
+*.vkey
+*.addr
 
 # IDE
 .idea/
@@ -28,7 +35,6 @@ CLAUDE.md
 .claude/
 AGENTS.md
 notes/
-.env
 
 # local devnet + build output
 devnet/logs/

@@ -112,15 +112,15 @@ fills in the table below. Running it a second time is refused unless you add
 <!-- payday-preprod:start -->
 | What | Preprod value |
 |---|---|
-| Pot script hash (also the pot NFT policy ID) | not deployed yet |
-| Pot address (no stake part) | not deployed yet |
-| Pot reference script UTxO | not deployed yet |
-| Fee settings policy ID (also its script hash) | not deployed yet |
-| Fee settings address | not deployed yet |
-| Fee settings NFT name (hex of `payday-fee`) | not deployed yet |
-| Fee settings UTxO | not deployed yet |
-| Launch transaction | not deployed yet |
-| Protocol fee | not deployed yet |
+| Pot script hash (also the pot NFT policy ID) | `e95f7088f1a4cae5cdb89f9ad05752ddc58af4211cbe512caa0b8dd5` |
+| Pot address (no stake part) | `addr_test1wr547uyg7xjv4ewdhz0e45zh2twutzh5yywtu5fv4g9cm4gwhn0z9` |
+| Pot reference script UTxO | `3fdd430949d9efb6fd81fd22dd06fe1d8d4489728c48a3da8c66c2736b3f5117#1` |
+| Fee settings policy ID (also its script hash) | `1cf501d91d26424ba4e725cf426ca363425889fd7c499628a41e40e7` |
+| Fee settings address | `addr_test1wqw02qwer5nyyjayuuju7snv5d35ykyfl47yn93g5s0ypeckxfv6z` |
+| Fee settings NFT name (hex of `payday-fee`) | `7061796461792d666565` |
+| Fee settings UTxO | `3fdd430949d9efb6fd81fd22dd06fe1d8d4489728c48a3da8c66c2736b3f5117#0` |
+| Launch transaction | `3fdd430949d9efb6fd81fd22dd06fe1d8d4489728c48a3da8c66c2736b3f5117` |
+| Protocol fee | 50 bps (0.50%) |
 <!-- payday-preprod:end -->
 
 ## Layout
