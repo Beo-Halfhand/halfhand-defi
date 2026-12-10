@@ -10,7 +10,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 /* Nothing spills: long words, hashes and addresses wrap or truncate inside their boxes. */
-h1, h2, p, dd, dt, li, span, a, label, .notice { overflow-wrap: anywhere; min-width: 0; }
+h1, h2, p, dd, dt, li, span, a, label, .notice { overflow-wrap: break-word; min-width: 0; }
+.mono, code { overflow-wrap: anywhere; }
 code { font-size: 0.9em; background: rgba(0,0,0,0.06); padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--brand); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
