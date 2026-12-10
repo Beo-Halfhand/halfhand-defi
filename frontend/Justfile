@@ -1,7 +1,7 @@
 # Frontend component (Vite + React + MeshJS) — Payday
 # Talks to Payday's preprod deployment (../deployments/preprod.json, written by
 # the deploy component). Reads the chain provider key from ../.env (DEMETER_API_KEY, or
-# BLOCKFROST_PROJECT_ID as a fallback). The key stays on the local dev server:
+# BLOCKFROST_PROJECT_ID as a fallback; PAYDAY_PROVIDER picks one by name). The key stays on the local server:
 # the page calls /chain and the server adds the key. Preprod only.
 
 _install:
@@ -12,6 +12,12 @@ _install:
 # Start the app on http://localhost:5173
 dev: _install
     @npx vite --host 127.0.0.1
+
+# Build, then serve the built app on http://127.0.0.1:4173, for a private proxy
+# such as `tailscale serve` (see README). PAYDAY_APP_HOST names the host it uses.
+serve: _install
+    @npm run --silent build
+    @npx vite preview --host 127.0.0.1 --port 4173 --strictPort
 
 build: _install
     @npm run --silent build

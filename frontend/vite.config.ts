@@ -56,6 +56,12 @@ function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
 }
 
 const { source, proxy } = chainProxy();
+// The server listens on 127.0.0.1 only. To open the app from another of your
+// machines, put a private proxy in front (e.g. `tailscale serve`) and name the
+// host it uses in PAYDAY_APP_HOST; Vite refuses any other Host header.
+const appHost = (process.env.PAYDAY_APP_HOST ?? "").trim().replace(/\.$/, "");
+const allowedHosts = appHost ? [appHost] : undefined;
+
 // One line at start-up naming the provider, never the key.
 console.log(`chain: preprod via ${source === "demeter" ? "Demeter" : source === "blockfrost" ? "Blockfrost" : "nothing yet (set a provider key in ../.env)"}`);
 
@@ -87,6 +93,6 @@ export default defineConfig({
   },
   build: { target: "es2022" },
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
-  server: { port: 5173, proxy },
-  preview: { port: 4173, proxy },
+  server: { port: 5173, proxy, allowedHosts },
+  preview: { port: 4173, proxy, allowedHosts },
 });
