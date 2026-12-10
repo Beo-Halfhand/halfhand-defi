@@ -20,7 +20,7 @@ describe("rules (mirror of on-chain/lib/payroll/rules.ak)", () => {
     expect(earned(payee({ end: 1250 }), 5000)).toBe(200n);
   });
 
-  it("rounds the fee down (post-review rule)", () => {
+  it("rounds the fee down, as the contract does", () => {
     expect(protocolFee(10_000n, 50)).toBe(50n);
     expect(protocolFee(19_999n, 50)).toBe(99n);
     expect(protocolFee(1n, 50)).toBe(0n);

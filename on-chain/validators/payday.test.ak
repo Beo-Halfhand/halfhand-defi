@@ -1369,7 +1369,7 @@ test prop_earned_monotone(
   )
 }
 
-// ---------------------------------------------------------------- review fixes
+// ---------------------------------------------------------------- claim order, minimum claims, team size, fee settings
 
 /// Payee at `index`, signing with `signer`, claims `amount` from a pot holding
 /// `value`, with validity range [lower, upper].
