@@ -28,6 +28,12 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Frontend (Vite + MeshJS, Preprod) ---
+# Start the Payday web app on http://localhost:5173 (needs a provider key in .env).
+frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · http://localhost:5173 · Preprod{{NORMAL}}'
+    @just -f frontend/Justfile dev
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'

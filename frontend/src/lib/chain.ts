@@ -1,0 +1,20 @@
+import { BlockfrostProvider } from "@meshsdk/core";
+
+// All chain reads go through the local /chain proxy (see vite.config.ts), which
+// adds the provider key server-side. The page itself never holds the key.
+export const chainSource = __CHAIN_SOURCE__;
+export const provider = new BlockfrostProvider("/chain");
+
+/** Raw GET against the provider; resolves null on 404. */
+export async function chainGet<T = unknown>(path: string): Promise<T | null> {
+  const res = await fetch(`/chain/${path.replace(/^\//, "")}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw Object.assign(new Error(`Provider returned ${res.status}`), { status: res.status });
+  return (await res.json()) as T;
+}
+
+/** Confirm the proxy really points at preprod (network magic 1). */
+export async function providerIsPreprod(): Promise<boolean> {
+  const genesis = await chainGet<{ network_magic?: number }>("genesis");
+  return genesis?.network_magic === 1;
+}
