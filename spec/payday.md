@@ -160,7 +160,8 @@ fee = floor(amount × fee_bps / 10 000)
 
 - Paid **by the pot, on top of** the claim: the payee receives the full
   `amount`. Withdraw reserves each payee's fee at the cap, so it is always
-  there.
+  there. The ADA the fee's output needs to exist comes from the wallet that
+  builds the claim (see §6 off-chain notes), and goes to `fee_address` too.
 - Paid in the pot's unit, to `fee_address` exactly (payment and stake
   credential).
 - Read from the settings UTxO as a **reference input**, located by its NFT
@@ -192,6 +193,11 @@ Off-chain notes:
   `payday` parameters. Put `payday` on chain as a reference script (≈6 KB).
 - Min-UTxO ADA for the payee and fee outputs (and for a token pot's own UTxO)
   comes from the transaction builder's wallet, not from the pot's pay unit.
+  Each output carries exactly the ledger minimum for its size (`minCoin`),
+  never a rounded-up constant. On a claim the payee's wallet builds the
+  transaction, so the ADA on the fee output (about 1.2 ADA on a token pot; on
+  an ADA pot, what a small fee lacks of the minimum) leaves the payee's wallet
+  for the fee address. The app shows that amount before the payee claims.
 - Set the claim's validity lower bound close to the current time (claims
   count earned pay up to it) and its upper bound close too (senior reserves
   are counted up to it).

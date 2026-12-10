@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
+import { claimCostText } from "../lib/claimText";
 import { plainError } from "../lib/errors";
 import { demoMode, payday, type MyPay } from "../lib/payday";
 import { dateShort } from "../lib/schedule";
@@ -60,7 +61,7 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
           )}
           {pay.ready > 0n && (
             <p className="muted small">
-              You get the full {money(pay.ready, pay.token)}. Payday's {(pay.feeBps / 100).toFixed(2).replace(/\.00$/, "")}% fee ({money(pay.fee, pay.token)}) is paid by your team, on top.
+              {claimCostText({ ready: money(pay.ready, pay.token), fee: money(pay.fee, pay.token), feeBps: pay.feeBps, feeUnits: pay.fee, feeAda: pay.feeAda })}
             </p>
           )}
         </>

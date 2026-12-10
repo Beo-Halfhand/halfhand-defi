@@ -58,9 +58,11 @@ export type MyPay = {
   earned: bigint;
   paid: bigint;
   ready: bigint;
-  /** Payday's fee on a claim of `ready`, paid by the team on top. */
+  /** Payday's fee on a claim of `ready`: it comes out of the payroll, on top of the pay. */
   fee: bigint;
   feeBps: number;
+  /** Lovelace the payee's wallet adds to the fee's output (it goes to Payday's fee address with the fee). */
+  feeAda: bigint;
   nextPayday: number | null;
   /** The payroll can't cover all of it yet: the team needs to add funds. */
   waitingForFunds: boolean;
@@ -218,7 +220,7 @@ export const payday = {
 
   myPay: async (w: BrowserWallet | null): Promise<MyPay | null> => {
     if (demoMode)
-      return { token: EX, payrollName: "Acme Studio payroll", earned: $(1500), paid: $(1000), ready: $(500), fee: $(5), feeBps: 100, nextPayday: weekStart + 28 * DAY, waitingForFunds: false };
+      return { token: EX, payrollName: "Acme Studio payroll", earned: $(1500), paid: $(1000), ready: $(500), fee: $(5), feeBps: 100, feeAda: 1_180_000n, nextPayday: weekStart + 28 * DAY, waitingForFunds: false };
     if (!w || !record) return null;
     const c = contractFor(w);
     const [mine] = await c.potsForPayee(await w.getChangeAddress());
@@ -233,6 +235,7 @@ export const payday = {
       ready: q.amount,
       fee: q.fee,
       feeBps: q.feeConfig.feeBps,
+      feeAda: q.feeAda,
       nextPayday: nextPaydayOf(p.start, p.period, Date.now(), p.end ?? undefined),
       waitingForFunds: q.short,
     };

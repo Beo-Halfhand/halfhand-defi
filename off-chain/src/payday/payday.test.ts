@@ -1,9 +1,9 @@
-import { serializeData } from "@meshsdk/core";
+import { minCoin, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { parsePotDatum, potDatumData, type Payee, type PotDatum } from "./data.js";
 import { claimable, earned, protocolFee, reserve, withdrawable } from "./rules.js";
-import { potTokenName } from "./contract.js";
+import { payOutput, potTokenName } from "./contract.js";
 
 // Pure checks of the off-chain mirror of the on-chain rules: no chain needed.
 
@@ -88,5 +88,38 @@ describe("launch record", () => {
       new PaydayContract({ provider: {} as never, network: "preprod", networkId: 0, wallet: {} as never, record: r });
     expect(() => make(record)).toThrow(/launching/);
     expect(() => make({ ...record, status: "confirmed" })).not.toThrow();
+  });
+});
+
+describe("ADA on payout outputs (computed, not a flat 1.5 ADA)", () => {
+  const PREPROD_COINS_PER_UTXO_BYTE = 4310;
+  const FEE_ADDR = "addr_test1vpm2zlqj44h34w5d30p2zques0y0p2am2tfd53r0pm7mvgcul7ntr";
+  const ADA = { policy: "", name: "" };
+  const PDUSD = { policy: "ef".repeat(28), name: "7064555344" };
+  const coin = (r: ReturnType<typeof payOutput>) => BigInt((r.part as unknown as { output: { amount: { coin: string } } }).output.amount.coin);
+  const min = (unit: typeof ADA, amount: bigint) =>
+    minCoin(payOutput(FEE_ADDR, unit, amount, PREPROD_COINS_PER_UTXO_BYTE).part, { coinsPerUtxoSize: PREPROD_COINS_PER_UTXO_BYTE });
+
+  it("a small ADA fee goes out at the ledger minimum, and the claiming wallet adds only the difference", () => {
+    // 100 ADA claim at 0.5%: a 0.5 ADA fee.
+    const r = payOutput(FEE_ADDR, ADA, 500_000n, PREPROD_COINS_PER_UTXO_BYTE);
+    expect(coin(r)).toBe(min(ADA, 500_000n));
+    expect(coin(r)).toBeLessThan(1_500_000n);
+    expect(r.addedAda).toBe(coin(r) - 500_000n);
+    expect(r.addedAda).toBeLessThan(1_000_000n); // the flat 1.5 ADA made the payee add 1.0 ADA
+  });
+
+  it("an ADA payout at or above the minimum goes out exactly, with nothing added", () => {
+    const r = payOutput(FEE_ADDR, ADA, 100_000_000n, PREPROD_COINS_PER_UTXO_BYTE);
+    expect(coin(r)).toBe(100_000_000n);
+    expect(r.addedAda).toBe(0n);
+  });
+
+  it("a token fee output carries exactly its minimum ADA, all of it from the claiming wallet (about 1 to 1.2 ADA)", () => {
+    const r = payOutput(FEE_ADDR, PDUSD, 5_000_000n, PREPROD_COINS_PER_UTXO_BYTE);
+    expect(coin(r)).toBe(min(PDUSD, 5_000_000n));
+    expect(r.addedAda).toBe(coin(r));
+    expect(r.addedAda).toBeGreaterThan(900_000n);
+    expect(r.addedAda).toBeLessThan(1_300_000n);
   });
 });

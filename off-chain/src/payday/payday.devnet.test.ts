@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { hasBundledBlueprint } from "../blueprint.js";
 import { createProvider } from "../chain.js";
 import { resolveNetwork } from "../node.js";
-import { keyHashOf, PaydayContract } from "./contract.js";
+import { keyHashOf, PaydayContract, payOutput } from "./contract.js";
 import { payments } from "./history.js";
 import type { Deployment, LaunchRecord } from "./scripts.js";
 
@@ -199,6 +199,8 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
 
   it("pays the person what they earned, and the fee (rounded down) to the fee address", async () => {
     const before = await as("a").pot(potId);
+    const payeeAda = await balance("payee", "lovelace");
+    const feesAda = await balance("fees", "lovelace");
     const { built, amount, fee } = await as("payee").claim(potId, 0);
     await send(built);
     expect(amount % PAY).toBe(0n);
@@ -207,6 +209,22 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     expect(await balance("payee", unit)).toBe(amount);
     expect(await balance("fees", unit)).toBe(fee);
     const after = await as("a").pot(potId);
+
+    // ADA: the fee's output carries exactly its ledger minimum, from the
+    // payee's wallet. The payee's own output's ADA comes back to them. The
+    // pot's datum grows (claimed went up), so its own minimum can rise by a
+    // few bytes' worth; that ADA stays in the pot. Nothing else leaves.
+    const perByte = (await provider.fetchProtocolParameters()).coinsPerUtxoSize;
+    const feeOutAda = payOutput(addr.fees, { policy: unit.slice(0, 56), name: unit.slice(56) }, fee, perByte).addedAda;
+    const potAda = (p: { utxo: { output: { amount: { unit: string; quantity: string }[] } } }) =>
+      BigInt(p.utxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+    const potAdaAdded = potAda(after) - potAda(before);
+    expect(feeOutAda).toBeGreaterThan(0n);
+    expect(feeOutAda).toBeLessThan(1_500_000n);
+    expect(potAdaAdded).toBeGreaterThanOrEqual(0n);
+    expect(potAdaAdded).toBeLessThan(100_000n);
+    expect(await balance("fees", "lovelace")).toBe(feesAda + feeOutAda);
+    expect(await balance("payee", "lovelace")).toBe(payeeAda - feeOutAda - potAdaAdded - BigInt(built.fee));
     expect(after.balance).toBe(before.balance - amount - fee);
     expect(after.datum.payees[0].claimed).toBe(amount);
 
@@ -248,6 +266,39 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     await send(await viaRecord.topUp(potId, 5n * DOLLAR));
     expect((await viaRecord.pot(potId)).balance).toBe(before + 5n * DOLLAR);
   }, 120_000);
+
+  it("on an ADA payroll, the fee goes out at the ledger minimum and the payee adds only the difference", async () => {
+    const ADA_UNIT = { policy: "", name: "" };
+    const ADA_PAY = 10_000_000n; // 10 ADA a period: a 1% fee of 0.1 ADA, below the minimum
+    const team = { members: [keyHashOf(addr.a)], threshold: 1 };
+    const created = await as("a").createPot({ team, unit: ADA_UNIT, deposit: 200_000_000n, signers: team.members });
+    await send(created.built);
+    const adaPot = created.potId;
+    await send(await as("a").addPayee(adaPot, { address: addr.b, amount: ADA_PAY, period: PERIOD }, team.members));
+    const start = (await as("a").pot(adaPot)).datum.payees[0].start;
+    await wait(Math.max(0, start + PERIOD + 25_000 - Date.now()));
+
+    const pot = await as("a").pot(adaPot);
+    const bAda = await balance("b", "lovelace");
+    const feesAda = await balance("fees", "lovelace");
+    const quote = await as("b").quote(adaPot, 0);
+    const { built, amount, fee } = await as("b").claim(adaPot, 0);
+    await send(built);
+
+    const perByte = (await provider.fetchProtocolParameters()).coinsPerUtxoSize;
+    const feeOut = payOutput(addr.fees, ADA_UNIT, fee, perByte);
+    expect(fee).toBeGreaterThan(0n);
+    expect(fee).toBeLessThan(1_000_000n);
+    // The fee output holds the computed minimum, not a flat 1.5 ADA.
+    expect(await balance("fees", "lovelace")).toBe(feesAda + fee + feeOut.addedAda);
+    expect(fee + feeOut.addedAda).toBeLessThan(1_500_000n);
+    // The pot pays exactly the pay and the fee.
+    expect((await as("a").pot(adaPot)).balance).toBe(pot.balance - amount - fee);
+    // The payee gets the full pay, less only what the fee's output lacked and the network fee.
+    expect(await balance("b", "lovelace")).toBe(bAda + amount - feeOut.addedAda - BigInt(built.fee));
+    // The quote told the payee that amount before they claimed.
+    if (quote.fee === fee) expect(quote.feeAda).toBe(feeOut.addedAda);
+  }, 240_000);
 
   it("withdraws what nobody is owed", async () => {
     const pot = await as("a").pot(potId);

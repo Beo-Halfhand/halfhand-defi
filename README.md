@@ -41,6 +41,13 @@ to Payday's fee address is rejected on chain. The fee can never go above 5%,
 because that cap is written into the contract, and any change to the rate
 takes effect only after at least a day's notice to teams.
 
+The fee comes out of the payroll, on top of the pay: the person paid gets the
+full amount. Their wallet builds the claim, so it pays the network fee and the
+small amount of ADA every Cardano payment must carry, including the one with
+the fee (about 1 ADA on a dollar payroll; on an ADA payroll, only what a small
+fee lacks of that minimum). That ADA goes to Payday's fee address with the
+fee, and the claim screen shows the exact amount before anyone claims.
+
 The first customers are teams and DAOs that pay contributors from a
 treasury. They already hold their funds on chain and want a payroll their
 members can check. After them comes any business that pays contractors in

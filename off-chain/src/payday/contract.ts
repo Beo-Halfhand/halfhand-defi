@@ -80,8 +80,6 @@ export type Pot = {
 const UPPER_MS = 120_000;
 /** How far back a claim's lower bound ("now") is set, so it is never in the chain's future. */
 const LOWER_SLACK_MS = 20_000;
-/** Lovelace sent with an ADA payment below the min-UTxO (the payer's wallet tops it up). */
-const MIN_ADA_OUT = 1_500_000n;
 
 export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
@@ -109,10 +107,24 @@ function valueOf(u: UTxO): Record<string, bigint> {
   return v;
 }
 
-/** An output's value paying `amount` of `unit`, with enough ADA to exist. */
-function payment(unit: PayUnit, amount: bigint): Record<string, bigint> {
-  if (unit.policy === "") return { lovelace: amount < MIN_ADA_OUT ? MIN_ADA_OUT : amount };
-  return { [unitKey(unit)]: amount };
+/**
+ * An output paying `amount` of `unit` to `address`, carrying exactly the ADA
+ * it needs to exist on chain (the ledger's minimum for that output at
+ * `coinsPerUtxoSize`), never a rounded-up guess.
+ *
+ * `addedAda` is the lovelace on the output beyond what the pot pays: for an ADA
+ * payment below the minimum, the difference; for a token payment, all of its
+ * ADA. The transaction's payer (the wallet building it) funds `addedAda`.
+ */
+export function payOutput(address: string, unit: PayUnit, amount: bigint, coinsPerUtxoSize: number) {
+  if (unit.policy === "") {
+    const min = minCoin(output({ address, value: { lovelace: amount } }), { coinsPerUtxoSize });
+    const lovelace = amount >= min ? amount : min;
+    return { part: output({ address, value: { lovelace } }), addedAda: lovelace - amount };
+  }
+  const tokens = { [unitKey(unit)]: amount };
+  const min = minCoin(output({ address, value: tokens }), { coinsPerUtxoSize });
+  return { part: output({ address, value: { lovelace: min, ...tokens } }), addedAda: min };
 }
 
 export type PaydayInput = {
@@ -300,6 +312,13 @@ export class PaydayContract {
 
   private coinsPerUtxoSize?: number;
 
+  /** The ledger's ADA-per-byte for outputs, read once per contract object. */
+  private async utxoCostPerByte(): Promise<number> {
+    if (this.coinsPerUtxoSize === undefined)
+      this.coinsPerUtxoSize = (await this.provider.fetchProtocolParameters(Number.NaN)).coinsPerUtxoSize;
+    return this.coinsPerUtxoSize;
+  }
+
   /**
    * The pot's next output. A longer payroll needs more ADA to exist; the pot
    * may gain ADA (the wallet pays it) but never lose any, so the lovelace is
@@ -310,9 +329,7 @@ export class PaydayContract {
     const v: Record<string, bigint> = {};
     for (const [k, q] of Object.entries(value)) if (q > 0n) v[k] = q;
     const out = { address: this.scripts.paydayAddress, datum: { type: "inline" as const, data: potDatumData(datum) } };
-    if (this.coinsPerUtxoSize === undefined)
-      this.coinsPerUtxoSize = (await this.provider.fetchProtocolParameters(Number.NaN)).coinsPerUtxoSize;
-    const min = minCoin(output({ ...out, value: v }), { coinsPerUtxoSize: this.coinsPerUtxoSize });
+    const min = minCoin(output({ ...out, value: v }), { coinsPerUtxoSize: await this.utxoCostPerByte() });
     v.lovelace = (v.lovelace ?? 0n) > min ? v.lovelace! : min;
     return output({ ...out, value: v });
   }
@@ -469,7 +486,7 @@ export class PaydayContract {
       [
         this.spendPot(pot, potAction.withdraw()),
         await this.continuation(pot, pot.datum, value),
-        output({ address: to, value: payment(pot.datum.unit, amount) }),
+        payOutput(to, pot.datum.unit, amount, await this.utxoCostPerByte()).part,
         validity({ until: upper }),
         ...(await this.signerHashes(signers)).map((keyHash) => guard.pubKey({ keyHash })),
       ],
@@ -479,17 +496,29 @@ export class PaydayContract {
 
   // ------------------------------------------------------------ payee action
 
-  /** What payee `index` could claim right now, with the fee and whether the pot is short. */
+  /**
+   * What payee `index` could claim right now, with the fee and whether the pot
+   * is short. `feeAda` is the lovelace the claiming wallet adds to the fee's
+   * output so it can exist (all of it on a token payroll; on an ADA payroll,
+   * what a small fee lacks of the minimum). It goes to the fee address with the
+   * fee. The network fee comes on top.
+   */
   async quote(potId: string, index: number) {
     const [pot, { fee }] = await Promise.all([this.pot(potId), this.feeSettings()]);
     const now = this.clock() - LOWER_SLACK_MS;
-    return { pot, feeConfig: fee, ...claimable(pot.datum.payees, index, pot.balance, fee.feeBps, now, now + LOWER_SLACK_MS + this.upperMs) };
+    const q = claimable(pot.datum.payees, index, pot.balance, fee.feeBps, now, now + LOWER_SLACK_MS + this.upperMs);
+    const payee = pot.datum.payees[index];
+    const separateFee = q.fee > 0n && !!payee && fee.feeAddress !== payee.address;
+    const feeAda = separateFee ? payOutput(fee.feeAddress, pot.datum.unit, q.fee, await this.utxoCostPerByte()).addedAda : 0n;
+    return { pot, feeConfig: fee, ...q, feeAda };
   }
 
   /**
    * Claim earned pay for payee `index` (spec §4.1 Claim). The payee signs, or
    * pass `signers` (team key hashes) to push pay to them. The pot pays the fee
-   * on top, to the fee address, rounded down.
+   * on top, to the fee address, rounded down. The wallet building the claim
+   * pays the network fee and the ADA each payout output needs to exist
+   * (`quote().feeAda` for the fee's output), computed with minCoin.
    */
   claim = async (potId: string, index: number, signers?: string[]): Promise<{ built: BuiltTx; amount: bigint; fee: bigint }> => {
     const [pot, settings] = await Promise.all([this.pot(potId), this.feeSettings()]);
@@ -511,11 +540,12 @@ export class PaydayContract {
     const value = valueOf(pot.utxo);
     value[key] -= q.amount + q.fee;
     const feeToPayee = settings.fee.feeAddress === payee.address;
+    const perByte = await this.utxoCostPerByte();
     const outs = feeToPayee
-      ? [output({ address: payee.address, value: payment(unit, q.amount + q.fee) })]
+      ? [payOutput(payee.address, unit, q.amount + q.fee, perByte).part]
       : [
-          output({ address: payee.address, value: payment(unit, q.amount) }),
-          ...(q.fee > 0n ? [output({ address: settings.fee.feeAddress, value: payment(unit, q.fee) })] : []),
+          payOutput(payee.address, unit, q.amount, perByte).part,
+          ...(q.fee > 0n ? [payOutput(settings.fee.feeAddress, unit, q.fee, perByte).part] : []),
         ];
     const keyHashes = signers?.length ? signers : [keyHashOf(payee.address)];
     const built = await this.builder.build(
