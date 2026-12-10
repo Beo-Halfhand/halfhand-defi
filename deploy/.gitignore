@@ -1,0 +1,7 @@
+# Signing keys never belong in the repo.
+*.skey
+*.vkey
+*.addr
+# Written by the yaci-devkit wrapper when run from here.
+logs/
+yaci-cli.history

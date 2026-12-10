@@ -35,6 +35,7 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
 fi
 
 DEVNET_PID=""
+REUSED=""
 
 # Is any of these PIDs (or `-PGID` process groups) still alive?
 any_alive() {
@@ -96,18 +97,32 @@ stop_devnet() {
 teardown() {
   status=${1:-$?}
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
-  if [ "$status" -ne 0 ]; then
+  if [ "$status" -ne 0 ] && [ -z "$REUSED" ]; then
     echo "Recent devnet log:"
     tail -n 80 "$LOG" 2>/dev/null || true
   fi
-  echo "Tearing down the ephemeral devnet ..."
-  stop_devnet
+  if [ -z "$REUSED" ]; then
+    echo "Tearing down the ephemeral devnet ..."
+    stop_devnet
+  fi
   exit "$status"
 }
 trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
+# A devnet already running (someone's `just dev`) is used as it is, never
+# restarted: the `yaci-devkit` wrapper kills any running yaci-cli when it
+# starts, which would pull a persistent devnet out from under its owner.
+if node -e "
+Promise.all([
+  fetch('${API_URL}blocks/latest', { signal: AbortSignal.timeout(3000) }),
+  fetch('http://localhost:10000/local-cluster/api/admin/devnet/tip', { signal: AbortSignal.timeout(3000) }),
+]).then((rs) => process.exit(rs.every((r) => r.ok) ? 0 : 1), () => process.exit(1));
+"; then
+  REUSED=1
+  echo "Using the devnet that is already running (it is left running afterwards)."
+else
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
@@ -121,6 +136,7 @@ else
   set +m
 fi
 DEVNET_PID=$!
+fi
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 node -e "
@@ -194,3 +210,11 @@ for component in off-chain protocol; do
       just -f "../$component/Justfile" test
   fi
 done
+
+# Payday end to end: deploy with the preprod deploy code, then a pot's life
+# (create, top up, claim with the fee, refused over-claim, withdraw).
+if [ -f "../deploy/Justfile" ]; then
+  echo "Running the Payday end-to-end test against the devnet ..."
+  INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    just -f "../deploy/Justfile" test-devnet
+fi

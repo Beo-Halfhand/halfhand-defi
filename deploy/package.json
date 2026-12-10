@@ -1,0 +1,24 @@
+{
+  "name": "halfhand-defi-deploy",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Payday deploy: mints the fee settings NFT, derives the pot script, records addresses",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "deploy": "tsx src/deploy.ts",
+    "test": "vitest run test/plan.test.ts",
+    "test:devnet": "vitest run test/devnet.e2e.test.ts"
+  },
+  "dependencies": {
+    "@meshsdk/core": "2.0.1",
+    "@noble/hashes": "1.8.2",
+    "dotenv": "^16.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0"
+  }
+}

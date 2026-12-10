@@ -10,7 +10,6 @@ validators/payday_settings.ak   protocol fee settings (ContractsLibrary settings
 validators/payday.test.ak       validator tests, incl. attacks and properties
 lib/payroll/types.ak            datum and redeemer types
 lib/payroll/rules.ak            accrual, fee, value and datum rules (+ unit tests)
-validators/giftcard.ak          cardano-init example, kept until off-chain moves
 ```
 
 ```bash
@@ -29,6 +28,6 @@ aiken build     # writes plutus.json (copied to ../blueprint by `just build`)
   - **Authorization**: `authorization.is_authorized` for payee claims.
   - **Linear vesting**: time and continuation conventions (see spec §8).
 - [cardano-init](https://github.com/input-output-hk/cardano-init): project
-  scaffold and the gift-card example.
+  scaffold (its gift-card example was the starting template; removed).
 - [Aiken stdlib](https://github.com/aiken-lang/stdlib) v4.0.0 and
   [aiken-lang/fuzz](https://github.com/aiken-lang/fuzz) v3.0.0.

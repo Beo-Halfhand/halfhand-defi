@@ -1,0 +1,30 @@
+# Deploy component (MeshJS) — Payday launch on preprod or a local devnet
+# Part of halfhand-defi
+#
+# Reads ../blueprint/plutus.json (build on-chain first) and ../.env. The deploy
+# key is named by PAYDAY_DEPLOY_SKEY (a path); its contents are never printed.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+build: _install
+    @npm run --silent typecheck
+
+# Unit tests: encoders and script derivation, no chain needed.
+test: _install
+    @npm run --silent test
+
+# End-to-end on a running devnet (INDEXER_URL set): deploy, create a pot, pay.
+test-devnet: _install
+    @npm run --silent test:devnet
+
+# Show what a preprod deploy would do. Signs and sends nothing.
+dry-run *args: _install
+    @npx tsx src/deploy.ts --network preprod --dry-run {{args}}
+
+# Deploy to preprod with the key named in ../.env (run by the deployer).
+preprod *args: _install
+    @npx tsx src/deploy.ts --network preprod --submit {{args}}
+
+clean:
+    @rm -rf node_modules

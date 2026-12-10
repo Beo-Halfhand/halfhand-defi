@@ -34,24 +34,42 @@ frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · http://localhost:5173 · Preprod{{NORMAL}}'
     @just -f frontend/Justfile dev
 
+# --- Deploy (MeshJS) ---
+build-deploy:
+    @echo '{{BOLD + CYAN}}▶ deploy · checking · MeshJS{{NORMAL}}'
+    @just -f deploy/Justfile build
+
+test-deploy:
+    @echo '{{BOLD + CYAN}}▶ deploy · testing · MeshJS{{NORMAL}}'
+    @just -f deploy/Justfile test
+
+# Show what the preprod deploy would do. Signs and sends nothing.
+deploy-preprod-dry-run *args: build-on-chain
+    @just -f deploy/Justfile dry-run {{args}}
+
+# Deploy Payday to preprod with the key named by PAYDAY_DEPLOY_SKEY in .env.
+deploy-preprod *args: build-on-chain
+    @just -f deploy/Justfile preprod {{args}}
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-deploy
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-deploy test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
+    just -f deploy/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
