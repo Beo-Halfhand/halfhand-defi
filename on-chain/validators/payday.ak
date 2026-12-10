@@ -60,7 +60,8 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
     expect [Pair(pot_name, 1)] = own_output.value
       |> assets.tokens(own_hash)
       |> dict.to_pairs()
-    let team_ok = rules.team_signed(datum.team, self.extra_signatories)
+    // Lazy: only the actions that need the team pay for the check.
+    let team_ok = fn() { rules.team_signed(datum.team, self.extra_signatories) }
 
     when redeemer is {
       Close -> {
@@ -69,7 +70,7 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
           |> assets.tokens(own_hash)
           |> dict.to_pairs()
         and {
-          team_ok,
+          team_ok(),
           burned == pot_name,
           qty == -1,
           rules.owed_total(datum.payees, upper) == 0,
@@ -87,6 +88,7 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
           Claim { index, amount } -> {
             expect Some(payee) = list.at(datum.payees, index)
             expect Finite(now) = self.validity_range.lower_bound.bound_type
+            expect Finite(upper) = self.validity_range.upper_bound.bound_type
             let fee_config = read_fee(
               self,
               settings_policy,
@@ -106,14 +108,35 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
             } else {
               0
             }
+            let earned = rules.earned(payee, now)
+            let unit = datum.unit
             and {
-              authorization.is_authorized(
-                payee.address.payment_credential,
-                self.extra_signatories,
-                self.withdrawals,
-              ),
+              // The payee pulls, or a team quorum pushes (to the payee's own
+              // address, checked below).
+              or {
+                authorization.is_authorized(
+                  payee.address.payment_credential,
+                  self.extra_signatories,
+                  self.withdrawals,
+                ),
+                team_ok(),
+              },
               amount > 0,
-              payee.claimed + amount <= rules.earned(payee, now),
+              payee.claimed + amount <= earned,
+              // No fee-rounding games: a claim owes at least one unit of fee,
+              // unless it settles everything earned so far.
+              rules.claim_size_ok(
+                amount,
+                fee_config.fee_bps,
+                payee.claimed + amount == earned,
+              ),
+              // Seniority: what earlier payees are owed (with fees) stays in
+              // the pot, so a newer payee can never take it.
+              assets.quantity_of(cont.value, unit.policy, unit.name) >= rules.reserve_before(
+                datum.payees,
+                index,
+                upper,
+              ),
               datum_is(cont, new_datum),
               rules.keeps_value(
                 cont.value,
@@ -144,7 +167,7 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
           AddPayee { payee } -> {
             expect Finite(upper) = self.validity_range.upper_bound.bound_type
             and {
-              team_ok,
+              team_ok(),
               rules.payee_fresh(payee, own_hash),
               // No backpay: a new payee cannot compete for pay already earned
               // by others.
@@ -162,7 +185,7 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
             expect Finite(upper) = self.validity_range.upper_bound.bound_type
             expect Some(payee) = list.at(datum.payees, index)
             and {
-              team_ok,
+              team_ok(),
               payee.end == None,
               // Cannot be backdated: the earliest allowed end is the latest
               // moment this transaction could land.
@@ -187,7 +210,7 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
             expect Some(payee) = list.at(datum.payees, index)
             expect Some(end) = payee.end
             and {
-              team_ok,
+              team_ok(),
               // Nothing more can accrue, and everything earned was claimed.
               end <= now,
               payee.claimed >= rules.earned(payee, end),
@@ -206,17 +229,19 @@ validator payday(settings_policy: PolicyId, settings_token_name: AssetName) {
             expect Finite(upper) = self.validity_range.upper_bound.bound_type
             let unit = datum.unit
             and {
-              team_ok,
+              team_ok(),
               datum_is(cont, datum),
-              assets.quantity_of(cont.value, unit.policy, unit.name) >= rules.owed_total(
+              // Everything owed, plus its fee at the cap, plus (ADA pots) a
+              // floor for the pot's own min-UTxO.
+              assets.quantity_of(cont.value, unit.policy, unit.name) >= rules.reserve_total(
                 datum.payees,
                 upper,
-              ),
+              ) + rules.unit_floor(unit),
             }
           }
 
           UpdateTeam { team } -> and {
-              team_ok,
+              team_ok(),
               rules.team_valid(team),
               // The new team must be able to act, or funds could be orphaned.
               rules.team_signed(team, self.extra_signatories),

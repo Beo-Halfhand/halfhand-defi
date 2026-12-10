@@ -13,16 +13,17 @@ claimable(t) = whole periods elapsed by t × amount − already claimed
 
 The team adds and cancels payees, tops up and withdraws, and changes its own
 membership. Cancelling a payee stops future pay but never touches pay already
-earned. Every claim pays a **protocol fee** (basis points of the claim, read
+earned. If a pot runs short, payees are paid in list order (seniority): a
+payee can only take money not needed for what earlier payees have earned. Every claim pays a **protocol fee** (basis points of the claim, read
 from a settings UTxO) to the protocol's fee address, enforced on chain.
 
 ## 2. Actors
 
 | Actor | Who | Can do |
 |---|---|---|
-| Team | `members` with a `threshold` (smart-wallet `WalletConfig`) | With N-of-M signatures: create a pot, add/cancel/remove payees, withdraw surplus, change the team, close. Any one member: top up. |
+| Team | `members` (at most 20) with a `threshold` (smart-wallet `WalletConfig`) | With N-of-M signatures: create a pot, add/cancel/remove payees, push a payee's earned pay to them, withdraw surplus, change the team, close. Any one member: top up. |
 | Payee | Owner of the payee's address payment credential (key signature, or a script run as a withdraw-0) | Claim earned pay, to their own address. |
-| Protocol | `propose_auth` / `apply_auth` of the fee settings UTxO | Change the fee rate and fee address, with a delay, within the 5% cap. |
+| Protocol | `propose_auth` / `apply_auth` of the fee settings UTxO | Change the fee rate and fee address, after at least a day's delay, within the 5% cap. Cannot close the settings. |
 
 ## 3. State
 
@@ -63,6 +64,15 @@ owed(t)    = max(0, earned(t) − claimed)
 A partial period earns nothing. `earned` never decreases as `t` grows and stops
 at `end`.
 
+What must stay in a pot for a payee, so their owed pay can still be claimed
+even after the fee rises to the cap:
+
+```
+reserve(t)          = owed(t) + floor(owed(t) × 500 / 10 000)
+reserve_before(i,t) = Σ reserve(t) over payees at positions 0 .. i−1
+floor_units         = 20 ADA if the pot pays in ADA (its own min-UTxO), else 0
+```
+
 ### 3.4 Fee settings UTxO
 
 A ContractsLibrary settings instance (`payday_settings` validator) whose
@@ -73,8 +83,9 @@ FeeConfig = Constr 0 [ fee_bps: Int, fee_address: Address ]
 ```
 
 The settings validator only admits a `FeeConfig` with `0 <= fee_bps <= 500`.
-Changes go through the library's propose → wait `apply_delay` → apply flow, so
-teams see a fee change before it takes effect.
+Changes go through the library's propose → wait `apply_delay` → apply flow,
+and `apply_delay` must be at least one day, so teams see a fee change before it
+takes effect. The settings UTxO can never be closed: every claim reads it.
 
 ## 4. Validators
 
@@ -88,7 +99,7 @@ fee settings UTxO.
 
 | # | Constructor | Rule |
 |---|---|---|
-| 0 | `Create { seed, out_ix }` | `seed` is spent; exactly 1 token named from `seed` is minted under this policy; output `out_ix` is at this script, holds that NFT once, has an inline `PotDatum` and no reference script, holds only ADA/unit/NFT; team is valid (`0 < threshold <= distinct members`) and N-of-M signed; unit is ADA or a token not of this policy; at most 30 payees, each fresh (amount > 0, period > 0, claimed = 0, end = None, not paying into this script). |
+| 0 | `Create { seed, out_ix }` | `seed` is spent; exactly 1 token named from `seed` is minted under this policy; output `out_ix` is at this script, holds that NFT once, has an inline `PotDatum` and no reference script, holds only ADA/unit/NFT; team is valid (`0 < threshold <= distinct members`, at most 20 members) and N-of-M signed; unit is ADA or a token not of this policy; at most 30 payees, each fresh (amount > 0, period > 0, claimed = 0, end = None, not paying into this script). |
 | 1 | `Burn` | Exactly one token under this policy, quantity −1. Safe alone: the NFT can only leave a pot through `Close`. |
 
 **Spend redeemer** `PotAction`. Every action first checks: the spent UTxO holds
@@ -100,19 +111,24 @@ below (compared exactly).
 
 | # | Constructor | Signed by | Time | Continuation datum | Value rule |
 |---|---|---|---|---|---|
-| 0 | `Claim { index, amount }` | payee at `index` | `now` = finite lower bound | `claimed += amount` for that payee, all else equal | pot may lose at most `amount + fee` of the unit and nothing else; `>= amount` unit paid to the payee's exact address; `>= fee` unit paid to the fee address |
+| 0 | `Claim { index, amount }` | payee at `index`, **or** N-of-M (push) | `now` = finite lower bound; finite upper bound `u` | `claimed += amount` for that payee, all else equal | pot may lose at most `amount + fee` of the unit and nothing else; unit left `>= reserve_before(index, u)`; `>= amount` unit paid to the payee's exact address; `>= fee` unit paid to the fee address |
 | 1 | `TopUp` | any 1 member | none | unchanged | nothing leaves; unit strictly increases |
 | 2 | `AddPayee { payee }` | N-of-M | finite upper bound `u` | `payees ++ [payee]` | nothing leaves |
 | 3 | `CancelPayee { index, end }` | N-of-M | finite upper bound `u` | that payee's `end = Some(end)` | nothing leaves |
 | 4 | `RemovePayee { index }` | N-of-M | `now` = finite lower bound | that payee deleted | nothing leaves |
-| 5 | `Withdraw` | N-of-M | finite upper bound `u` | unchanged | unit left in pot `>= Σ owed(u)` over all payees |
+| 5 | `Withdraw` | N-of-M | finite upper bound `u` | unchanged | unit left in pot `>= Σ reserve(u) + floor_units` |
 | 6 | `UpdateTeam { team }` | N-of-M of old team **and** of new team | none | `team` replaced | nothing leaves |
 | 7 | `Close` | N-of-M | finite upper bound `u` | (no continuation) | `Σ owed(u) == 0`; the pot NFT is burned (−1) |
 
 Extra conditions:
 
-- `Claim`: `amount > 0` and `claimed + amount <= earned(now)`. If the fee
-  address equals the payee address, that address must receive `amount + fee`.
+- `Claim`: `amount > 0` and `claimed + amount <= earned(now)`. The claim must
+  owe at least one unit of fee (`amount × fee_bps >= 10 000`) unless the rate
+  is 0 or the claim brings `claimed` up to `earned(now)`. If the fee address
+  equals the payee address, that address must receive `amount + fee`.
+- Seniority (`reserve_before`): a claim may only spend what earlier payees
+  don't need. The payee at index 0 can always claim; a payee added later can
+  never take pay already earned by those before them.
 - `AddPayee`: the payee is fresh (see `Create`), `payee.start >= u` (no
   backpay), and the pot has fewer than 30 payees.
 - `CancelPayee`: the payee has no `end` yet, and `end >= u`: a cancel can't be
@@ -126,19 +142,25 @@ Extra conditions:
 The ContractsLibrary settings validator (`contracts_library/settings/reference`),
 parameterized exactly like the library's reference `settings_typed`:
 `seed_utxo`, `propose_auth`, `apply_auth`, `apply_delay`, `settings_token_name`.
-The only difference is its admissible-value predicate: a value must decode as
-`FeeConfig` within the cap. Redeemers are the library's:
+Differences from the library reference:
+
+- admissible-value predicate: a value must decode as `FeeConfig` within the cap;
+- both handlers require `apply_delay >= 86 400 000` (one day);
+- the `Close` spend always fails (the library warns never to close settings
+  others depend on).
+ Redeemers are the library's:
 spend `Propose { out_ix } = 0 | Apply { out_ix } = 1 | Close = 2`;
 mint `Mint { out_ix } = 0 | Burn = 1`.
 
 ## 5. The fee rule
 
 ```
-fee = ceil(amount × fee_bps / 10 000)
+fee = floor(amount × fee_bps / 10 000)
 ```
 
 - Paid **by the pot, on top of** the claim: the payee receives the full
-  `amount`.
+  `amount`. Withdraw reserves each payee's fee at the cap, so it is always
+  there.
 - Paid in the pot's unit, to `fee_address` exactly (payment and stake
   credential).
 - Read from the settings UTxO as a **reference input**, located by its NFT
@@ -146,7 +168,9 @@ fee = ceil(amount × fee_bps / 10 000)
   fails the claim.
 - `fee_bps` is capped at 500 (5%) twice: by the settings validator on write and
   by `payday` on read.
-- Rounding up means a non-zero rate never charges zero.
+- Rounding down means the pot never pays above the rate. To stop claims being
+  split to dodge the fee, a claim must owe at least one whole unit of fee,
+  except the final claim that settles what is earned.
 
 ## 6. Transactions (who signs what)
 
@@ -154,13 +178,13 @@ fee = ceil(amount × fee_bps / 10 000)
 |---|---|---|---|---|
 | Deploy fee settings (once) | settings seed | settings UTxO (NFT + `SettingsDatum{current: FeeConfig}`) | settings NFT +1 | `apply_auth` |
 | Create pot | seed (any team wallet UTxO) | pot at `out_ix` | pot NFT +1 | N-of-M team |
-| Claim | pot | pot′, payee, fee; ref input: fee settings | | payee |
+| Claim | pot | pot′, payee, fee; ref input: fee settings | | payee, or N-of-M |
 | Top up | pot | pot′ (more unit) | | 1 member |
 | Add / cancel / remove payee | pot | pot′ | | N-of-M |
 | Withdraw | pot | pot′ (≥ owed), anywhere | | N-of-M |
 | Update team | pot | pot′ | | N-of-M old + N-of-M new |
 | Close | pot | anywhere | pot NFT −1 | N-of-M |
-| Change fee | settings | settings′ (propose, then apply after delay) | | `propose_auth`, then `apply_auth` |
+| Change fee | settings | settings′ (propose, then apply after ≥ 1 day) | | `propose_auth`, then `apply_auth` |
 
 Off-chain notes:
 
@@ -168,15 +192,22 @@ Off-chain notes:
   `payday` parameters. Put `payday` on chain as a reference script (≈6 KB).
 - Min-UTxO ADA for the payee and fee outputs (and for a token pot's own UTxO)
   comes from the transaction builder's wallet, not from the pot's pay unit.
-- Set the claim's validity lower bound close to the current time: claims
-  count earned pay up to the lower bound.
+- Set the claim's validity lower bound close to the current time (claims
+  count earned pay up to it) and its upper bound close too (senior reserves
+  are counted up to it).
+- Recompute indexes after a `RemovePayee`; check a new payee can actually sign
+  or run their script before adding them.
+- Pots are found by NFT. Before trusting one, check the `payday` parameters
+  point at the genuine fee settings.
 
 ## 7. Invariants
 
 1. **Earned pay is protected.** No team action reduces any payee's `owed`
-   below what it was: cancel can't be backdated, withdraw leaves `Σ owed`,
-   remove and close need `owed = 0`, and no team action edits `claimed`,
-   `amount`, `start` or `period` of an existing payee.
+   below what it was: cancel can't be backdated, withdraw leaves every
+   payee's owed pay plus its capped fee (plus the ADA floor), remove and close
+   need `owed = 0`, and no team action edits `claimed`, `amount`, `start` or
+   `period` of an existing payee. A payee added later can't claim what earlier
+   payees are owed (seniority), so adding a payee can't drain earned pay.
 2. **No one is paid more than earned.** Total claimed by a payee never exceeds
    `earned` at the claim's lower bound, which is never later than real time.
 3. **Every claim pays the fee.** No claim validates without paying the fee
@@ -187,7 +218,11 @@ Off-chain notes:
    per transaction; the pot keeps its full address and holds only ADA, its unit
    and its NFT.
 6. **The team can always act.** The threshold is reachable at creation and on
-   every team change (the new team signs).
+   every team change (the new team signs). If a payee can never claim (lost
+   key), the team can push their pay to their address, so the pot can still
+   be settled and closed.
+7. **Fees can't trap funds.** The fee settings can't be closed, can't exceed
+   5%, and can't change with less than a day's notice.
 
 Known limits, accepted for this version, are listed in
 [`../SECURITY.md`](../SECURITY.md).

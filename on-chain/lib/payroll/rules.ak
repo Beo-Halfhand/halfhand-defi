@@ -22,6 +22,16 @@ pub const bps_denominator = 10000
 /// the ledger's size and execution limits.
 pub const max_payees = 30
 
+/// Most entries in a team's member list. Keeps the N-of-M check cheap.
+pub const max_members = 20
+
+/// ADA a pot paying in ADA always keeps for its own min-UTxO (a full 30-payee
+/// datum needs about 16 ADA).
+pub const ada_pot_floor = 20_000_000
+
+/// Shortest allowed delay before a fee change applies: one day.
+pub const min_fee_delay = 86_400_000
+
 /// Name of a pot's NFT: `blake2b_256(seed tx id ++ seed index as 2 bytes,
 /// big-endian)`. Unique because the seed UTxO can be spent only once.
 pub fn pot_token_name(seed: OutputReference) -> AssetName {
@@ -67,19 +77,54 @@ pub fn owed_total(payees: List<Payee>, t: Int) -> Int {
   list.foldl(payees, 0, fn(payee, acc) { acc + owed(payee, t) })
 }
 
-/// Protocol fee on a claim of `amount`, rounded up so it is never zero for a
-/// non-zero fee rate.
+/// Protocol fee on a claim of `amount`, rounded down: the pot never pays more
+/// than the rate.
 pub fn protocol_fee(amount: Int, fee_bps: Int) -> Int {
-  ( amount * fee_bps + bps_denominator - 1 ) / bps_denominator
+  amount * fee_bps / bps_denominator
+}
+
+/// A claim must owe at least one unit of fee (so splitting a claim can't dodge
+/// it), unless the rate is zero or the claim settles everything earned.
+pub fn claim_size_ok(amount: Int, fee_bps: Int, settles: Bool) -> Bool {
+  fee_bps == 0 || amount * fee_bps >= bps_denominator || settles
+}
+
+/// What must stay in the pot for one payee at time `t`: owed pay plus its fee
+/// at the cap, so a later fee rise can't make it unpayable.
+pub fn reserve(payee: Payee, t: Int) -> Int {
+  let o = owed(payee, t)
+  o + protocol_fee(o, max_fee_bps)
+}
+
+pub fn reserve_total(payees: List<Payee>, t: Int) -> Int {
+  list.foldl(payees, 0, fn(payee, acc) { acc + reserve(payee, t) })
+}
+
+/// Reserve of the payees listed before `index` (the more senior ones).
+pub fn reserve_before(payees: List<Payee>, index: Int, t: Int) -> Int {
+  reserve_total(list.take(payees, index), t)
+}
+
+/// Extra pay units a pot must keep: the min-UTxO floor if it pays in ADA.
+pub fn unit_floor(unit: PayUnit) -> Int {
+  if unit.policy == assets.ada_policy_id {
+    ada_pot_floor
+  } else {
+    0
+  }
 }
 
 pub fn fee_bps_valid(fee_bps: Int) -> Bool {
   fee_bps >= 0 && fee_bps <= max_fee_bps
 }
 
-/// A team can act: `0 < threshold <=` distinct members.
+/// A team can act: `0 < threshold <=` distinct members, at most `max_members`.
 pub fn team_valid(team: WalletConfig) -> Bool {
-  team.threshold > 0 && team.threshold <= list.length(list.unique(team.members))
+  and {
+    list.length(team.members) <= max_members,
+    team.threshold > 0,
+    team.threshold <= list.length(list.unique(team.members)),
+  }
 }
 
 /// At least `threshold` distinct members signed (ContractsLibrary smart wallet
@@ -250,11 +295,28 @@ test owed_subtracts_claimed() {
   owed(test_payee(None, 200), 1350) == 100 && owed(test_payee(None, 300), 1350) == 0
 }
 
-test fee_rounds_up() {
-  protocol_fee(10000, 50) == 50 && protocol_fee(1, 50) == 1 && protocol_fee(
-    0,
+test fee_rounds_down() {
+  protocol_fee(10000, 50) == 50 && protocol_fee(19999, 50) == 99 && protocol_fee(
+    1,
     50,
   ) == 0 && protocol_fee(1000, 0) == 0
+}
+
+test claim_size_needs_a_whole_fee_unit() {
+  and {
+    claim_size_ok(200, 50, False),
+    !claim_size_ok(199, 50, False),
+    claim_size_ok(199, 50, True),
+    claim_size_ok(1, 0, False),
+  }
+}
+
+test reserve_includes_capped_fee() {
+  reserve(test_payee(None, 0), 1350) == 315 && reserve_before(
+    [test_payee(None, 0), test_payee(None, 100)],
+    1,
+    1350,
+  ) == 315
 }
 
 test team_needs_reachable_threshold() {

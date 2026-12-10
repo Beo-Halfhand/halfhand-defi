@@ -9,25 +9,29 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 
 | Threat | Blocked by | Test |
 |---|---|---|
-| Someone other than the payee claims their pay | Claim requires the payee's payment credential (`authorization.is_authorized`) | `claim_wrong_signer_fails`, `claim_signed_by_team_not_payee_fails` |
+| Someone other than the payee claims their pay | Claim requires the payee's payment credential (`authorization.is_authorized`) or a team quorum, and pays only the payee's address | `claim_wrong_signer_fails`, `claim_by_one_member_fails`, `team_push_to_team_wallet_fails` |
 | Claim before the start date | `earned` is 0 until a whole period has passed since `start` | `claim_before_start_fails`, `claim_inside_first_period_fails` |
 | Claim more than earned | `claimed + amount <= earned(now)` | `claim_more_than_earned_fails`, `prop_claim_accepted_iff_earned` |
 | Claim with a time in the future | `now` is the validity range's finite lower bound, which the ledger keeps at or before real time | `claim_without_lower_bound_fails` |
 | Double claim of the same pay | The continuation datum must record `claimed += amount` exactly | `double_claim_fails`, `claim_datum_not_updated_fails` |
 | Claim skips the protocol fee | An output to the fee address must hold `>= fee` of the pot's unit | `fee_missing_fails`, `claim_native_token_fee_in_ada_fails` |
-| Claim pays a short fee | Fee is `ceil(amount × bps / 10000)`, checked against what the fee address receives | `fee_short_fails`, `prop_fee_rounds_up_by_less_than_one` |
+| Claim pays a short fee | Fee is `floor(amount × bps / 10000)`, checked against what the fee address receives | `fee_short_fails`, `prop_fee_rounds_down_by_less_than_one` |
+| Claims split into dust to dodge the fee (or, with rounding up, to burn the pot's funds on fees) | Fee rounds down; a claim must owe at least one whole fee unit unless it settles everything earned | `claim_too_small_to_owe_a_fee_fails`, `final_dust_claim_settles_without_fee` |
 | Fee sent to the wrong address (or the right key with another stake key) | Fee output must match the settings `fee_address` exactly | `fee_to_wrong_address_fails`, `fee_to_fee_key_with_other_stake_fails` |
 | Forged or missing fee settings (e.g. 0% fee) | Settings read only from a reference input holding the NFT of the `settings_policy` **parameter** | `claim_fake_fee_settings_fails`, `claim_fee_settings_missing_fails` |
-| Protocol raises the fee to confiscate payroll | `fee_bps <= 500` enforced on settings write and again on read; changes wait out the settings delay | `fee_settings_reject_over_cap`, `claim_fee_settings_over_cap_fails` |
+| Protocol raises the fee to confiscate payroll | `fee_bps <= 500` enforced on settings write and again on read | `fee_settings_reject_over_cap`, `claim_fee_settings_over_cap_fails` |
+| Protocol changes the fee with no notice | Fee settings refuse any `apply_delay` under one day | `fee_settings_with_short_delay_fails`, `fee_change_proposal_with_a_day_notice` |
+| Protocol closes the fee settings, freezing every claim and so every pot's earned pay | Payday's settings validator never allows `Close` (the library rule alone would) | `fee_settings_cannot_be_closed_fails`, `library_settings_close_would_pass` |
 | Payee list changed without team quorum | Add/cancel/remove/withdraw/team change need N-of-M (`checks.members_signed`) | `add_payee_without_quorum_fails`, `cancel_without_quorum_fails`, `remove_payee_without_quorum_fails`, `withdraw_without_quorum_fails` |
 | Datum tampering inside an allowed action | Continuation datum must equal the exact expected datum | `claim_raises_own_salary_fails`, `claim_replaces_team_fails`, `add_payee_and_edit_another_fails`, `top_up_that_edits_payroll_fails`, `withdraw_and_rewrite_payroll_fails` |
 | Claim takes more than amount + fee out of the pot | Pot may lose at most `amount + fee` of its unit and nothing else | `claim_takes_extra_from_pot_fails` |
 | Claim pays someone other than the payee | `>= amount` must reach the payee's exact address | `claim_pays_someone_else_fails`, `claim_pays_payee_short_fails` |
 | Draining the treasury through a cancelled or removed payee | Pay stops at `end`; a removed payee has no entry, and a reused index belongs to someone else's key | `cancelled_payee_claims_past_end_fails`, `removed_payee_cannot_claim_fails`, `claim_out_of_range_index_fails` |
 | Cancel that skips earned pay (backdated end) | `end >= upper validity bound`, so the end is never before the moment the tx lands | `cancel_backdated_skips_earned_pay_fails`, `cancel_without_upper_bound_fails` |
-| Team withdraws pay already earned | Withdraw must leave `Σ owed` at the upper bound in the pot | `withdraw_below_owed_pay_fails` |
+| Team withdraws pay already earned | Withdraw must leave every payee's owed pay at the upper bound, plus its fee at the 5% cap, plus 20 ADA in ADA pots for the pot's own min-UTxO | `withdraw_below_owed_pay_fails`, `withdraw_leaving_owed_without_fee_reserve_fails` |
 | Team removes or closes over unpaid earnings | Remove needs `end <= now` and nothing owed; close needs `Σ owed == 0` | `remove_payee_with_unpaid_earnings_fails`, `remove_payee_before_end_fails`, `close_with_owed_pay_fails` |
-| Team adds a backdated payee to race others for earned pay | New payees must start at or after the upper bound | `add_payee_backdated_fails` |
+| Team adds a payee (backdated, or with a 1 ms period and a huge salary) who then takes pay others already earned | New payees start at or after the upper bound, and **seniority**: a claim must leave in the pot what every earlier payee is owed (with capped fee) at the upper bound | `add_payee_backdated_fails`, `sock_puppet_drains_earned_pay_fails`, `new_payee_claims_above_senior_reserve` |
+| Earned pay stuck forever because a payee can't claim (lost key, broken script) | A team quorum can push that payee's earned pay to the payee's own address, after which the pot can be settled and closed | `team_pushes_pay_to_payee` |
 | Team takes everything by dropping the NFT | Every non-close action needs one continuation with the NFT; close needs the burn and quorum | `withdraw_everything_by_dropping_nft_fails`, `close_without_burning_nft_fails` |
 | Double satisfaction across two pots | Exactly one input at the Payday script per transaction | `claim_from_two_pots_at_once_fails` |
 | Spending a fake pot (no NFT) at the script address | The spent UTxO must hold exactly one token of the Payday policy | `spend_utxo_without_pot_nft_fails` |
@@ -36,20 +40,29 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 | Pot locked forever by an unreachable threshold | Threshold must be reachable and the team must sign at create and on every team change | `create_with_unreachable_threshold_fails`, `update_team_unreachable_threshold_fails`, `update_team_new_team_not_signing_fails` |
 | Hostile team change | Old **and** new N-of-M must sign | `update_team_without_old_quorum_fails` |
 | Token spam bloats the pot past ledger limits | Pot may hold only ADA, its unit and its NFT | `claim_spams_junk_token_into_pot_fails` |
-| Payee list grows until the pot can't be spent | At most 30 payees; a claim on a full pot uses ~10% of the tx memory budget | `add_payee_over_cap_fails`, `claim_last_payee_of_full_pot` |
+| Payee or member list grows until the pot can't be spent | At most 30 payees and 20 team members; a claim on a full pot uses ~16% of the tx memory budget | `add_payee_over_cap_fails`, `claim_last_payee_of_full_pot`, `create_with_too_many_members_fails` |
 | Pot redirected to an attacker's stake key | Continuation must keep the same full address | `claim_moves_pot_stake_credential_fails` |
 | Outsiders tie up the pot with empty top-ups | Top-up needs a team member's signature and must add pay units | `top_up_by_outsider_fails`, `top_up_of_nothing_fails` |
 | Payee set to the pot itself | Payee addresses may not be the Payday script | `add_payee_paying_into_pot_fails` |
 
 ## Known limits (accepted)
 
-- **Solvency is not guaranteed.** The pot only pays what it holds. Earned pay is
-  reserved against team withdrawals, but if the team never funds the pot,
-  payees can't be paid. Claims are first come, first served.
-- **A colluding quorum can still redirect future pay.** It can add a
-  high-salary payee starting now; that payee's pay accrues only from now, so
-  existing payees have at least one full period to claim what they earned.
-  The app should alert payees when a payee is added.
+- **Solvency is not guaranteed.** The pot only pays what it holds. Earned pay
+  is reserved against withdrawals and against newer payees, but if the team
+  never funds the pot, payees can't be paid. When a pot is short, earlier
+  payees in the list are paid first (seniority).
+- **Future pay is the team's promise, not the contract's.** A quorum can cancel
+  a payee (pay stops from now on), withdraw anything not yet earned, or add a
+  payee whose future pay competes with others' future pay. The app should
+  alert payees when the payroll changes.
+- **Pushed pay goes where the payee said.** A team push pays the payee's
+  address exactly. If that address is a script that needs a particular datum,
+  or a key the payee has lost, the money still leaves the pot and counts as
+  paid. Untagged payee outputs could in theory also satisfy another protocol's
+  payment to the same address in a shared transaction.
+- **Deploy-time trust.** Pots trust the fee settings named by the `payday`
+  parameters. The fee settings' `propose_auth` and `apply_auth` can set any fee
+  up to 5% with a day's notice.
 - **A script payee is only as safe as its script.** For a script credential,
   the claim checks that the script ran (withdraw-0), not what it checked
   (library caution on `authorization.is_authorized`).

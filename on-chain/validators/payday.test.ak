@@ -9,12 +9,16 @@
 use aiken/collection/list
 use aiken/fuzz
 use aiken/interval
+use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, VerificationKey, from_verification_key}
 use cardano/assets.{Assets}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
-use contracts_library/settings/types.{SettingsDatum} as settings_types
+use contracts_library/settings/reference
+use contracts_library/settings/types.{
+  Close as SettingsClose, Propose, SettingsDatum,
+} as settings_types
 use contracts_library/smart_wallet/types.{WalletConfig} as wallet_types
 use payday
 use payday_settings
@@ -332,10 +336,31 @@ test claim_wrong_signer_fails() fail {
   )
 }
 
-test claim_signed_by_team_not_payee_fails() fail {
+test team_pushes_pay_to_payee() {
+  // A quorum may run payroll for a payee; the pay still goes to the payee.
   claim(
     300 * ada,
-    Transaction { ..claim_tx(300 * ada), extra_signatories: [m1, m2, m3] },
+    Transaction { ..claim_tx(300 * ada), extra_signatories: [m1, m2] },
+  )
+}
+
+test claim_by_one_member_fails() fail {
+  claim(
+    300 * ada,
+    Transaction { ..claim_tx(300 * ada), extra_signatories: [m1] },
+  )
+}
+
+test team_push_to_team_wallet_fails() fail {
+  let honest = claim_tx(300 * ada)
+  expect [cont, _to_alice, fee] = honest.outputs
+  claim(
+    300 * ada,
+    Transaction {
+      ..honest,
+      extra_signatories: [m1, m2],
+      outputs: [cont, pay(key(m1), assets.from_lovelace(300 * ada)), fee],
+    },
   )
 }
 
@@ -968,7 +993,8 @@ test top_up_that_takes_funds_fails() fail {
 
 // ---------------------------------------------------------------- withdraw
 
-/// At upper bound 1_400 the pot owes Alice 400 ADA and Bob 200 ADA.
+/// At upper bound 1_400 the pot owes Alice 400 ADA and Bob 200 ADA. With fees at
+/// the 5% cap (20 + 10) and the 20 ADA floor, 650 ADA must stay.
 fn withdraw_tx(left_lovelace: Int, signers: List<ByteArray>) -> Transaction {
   tx(
     [pot_input(base_datum(), pot_value())],
@@ -986,19 +1012,48 @@ fn withdraw_tx(left_lovelace: Int, signers: List<ByteArray>) -> Transaction {
 }
 
 test withdraw_leaving_owed_pay() {
+  spend(base_datum(), Withdraw, withdraw_tx(650 * ada, [m1, m2]))
+}
+
+test withdraw_leaving_owed_without_fee_reserve_fails() fail {
+  // Leaving exactly the owed pay is not enough: the claims also pay fees and
+  // the pot must keep its own min-UTxO.
   spend(base_datum(), Withdraw, withdraw_tx(600 * ada, [m1, m2]))
 }
 
+test withdraw_token_pot_needs_no_ada_floor() {
+  let datum = PotDatum { ..base_datum(), unit: token_unit() }
+  let before = assets.merge(
+    assets.merge(assets.from_lovelace(5 * ada), nft()),
+    assets.from_asset(token_policy, "USDM", 10_000 * ada),
+  )
+  let after = assets.merge(
+    assets.merge(assets.from_lovelace(5 * ada), nft()),
+    assets.from_asset(token_policy, "USDM", 630 * ada),
+  )
+  spend(
+    datum,
+    Withdraw,
+    tx(
+      [pot_input(datum, before)],
+      [pot_output(datum, after)],
+      [m1, m2],
+      1_350,
+      1_400,
+    ),
+  )
+}
+
 test withdraw_below_owed_pay_fails() fail {
-  spend(base_datum(), Withdraw, withdraw_tx(600 * ada - 1, [m1, m2]))
+  spend(base_datum(), Withdraw, withdraw_tx(650 * ada - 1, [m1, m2]))
 }
 
 test withdraw_without_quorum_fails() fail {
-  spend(base_datum(), Withdraw, withdraw_tx(600 * ada, [m3]))
+  spend(base_datum(), Withdraw, withdraw_tx(650 * ada, [m3]))
 }
 
 test withdraw_and_rewrite_payroll_fails() fail {
-  let honest = withdraw_tx(600 * ada, [m1, m2])
+  let honest = withdraw_tx(650 * ada, [m1, m2])
   expect [cont, out] = honest.outputs
   spend(
     base_datum(),
@@ -1283,8 +1338,8 @@ test prop_claim_accepted_iff_earned(
   claim(amount, claim_tx_from(base_datum(), amount, now)) == expected
 }
 
-/// The fee is the claim times the rate, rounded up by less than one unit.
-test prop_fee_rounds_up_by_less_than_one(
+/// The fee is the claim times the rate, rounded down by less than one unit.
+test prop_fee_rounds_down_by_less_than_one(
   case via fuzz.tuple(
     fuzz.int_between(0, 1_000_000_000_000),
     fuzz.int_between(0, 500),
@@ -1292,7 +1347,7 @@ test prop_fee_rounds_up_by_less_than_one(
 ) {
   let (amount, fee_bps) = case
   let fee = rules.protocol_fee(amount, fee_bps)
-  fee * 10_000 >= amount * fee_bps && ( fee - 1 ) * 10_000 < amount * fee_bps || fee == 0 && amount * fee_bps == 0
+  fee * 10_000 <= amount * fee_bps && amount * fee_bps < ( fee + 1 ) * 10_000
 }
 
 /// Pay earned never goes down as time passes, and stops at the end date.
@@ -1310,4 +1365,218 @@ test prop_earned_monotone(
     p,
     4_000,
   )
+}
+
+// ---------------------------------------------------------------- review fixes
+
+/// Payee at `index`, signing with `signer`, claims `amount` from a pot holding
+/// `value`, with validity range [lower, upper].
+fn claim_by(
+  datum: PotDatum,
+  value: Assets,
+  index: Int,
+  signer: ByteArray,
+  amount: Int,
+  lower: Int,
+  upper: Int,
+) -> Bool {
+  let fee = rules.protocol_fee(amount, bps)
+  let self = tx(
+    [pot_input(datum, value)],
+    [
+      pot_output(
+        with_claimed(datum, index, amount),
+        minus_lovelace(value, amount + fee),
+      ),
+      pay(key(signer), assets.from_lovelace(amount)),
+      pay(key(fee_key), assets.from_lovelace(fee)),
+    ],
+    [signer],
+    lower,
+    upper,
+  )
+  spend(datum, Claim { index, amount }, self)
+}
+
+/// A team-added payee with a 1 ms period and a huge salary, starting now.
+fn with_sock_puppet() -> PotDatum {
+  let puppet = Payee {
+    ..alice(),
+    address: key(carol_key),
+    amount: 9_900 * ada,
+    start: 1_400,
+    period: 1,
+  }
+  PotDatum { ..base_datum(), payees: [alice(), bob(), puppet] }
+}
+
+test sock_puppet_drains_earned_pay_fails() fail {
+  // One ms after starting, the puppet has "earned" 9_900 ADA and tries to take
+  // it, leaving 50.5 ADA while Alice and Bob are owed 600 ADA.
+  claim_by(
+    with_sock_puppet(),
+    pot_value(),
+    2,
+    carol_key,
+    9_900 * ada,
+    1_401,
+    1_451,
+  )
+}
+
+test new_payee_claims_above_senior_reserve() {
+  // Taking 9_000 ADA leaves 955 ADA, above the 630 ADA reserved for seniors.
+  claim_by(
+    with_sock_puppet(),
+    pot_value(),
+    2,
+    carol_key,
+    9_000 * ada,
+    1_401,
+    1_451,
+  )
+}
+
+fn short_pot() -> Assets {
+  assets.merge(assets.from_lovelace(300 * ada), nft())
+}
+
+test senior_payee_claims_from_short_pot() {
+  claim_by(base_datum(), short_pot(), 0, alice_key, 290 * ada, 1_350, 1_400)
+}
+
+test junior_payee_waits_while_pot_is_short_fails() fail {
+  claim_by(base_datum(), short_pot(), 1, bob_key, 100 * ada, 1_350, 1_400)
+}
+
+test claim_too_small_to_owe_a_fee_fails() fail {
+  // 199 lovelace at 50 bps owes 0.995 of a unit: split claims would dodge fees.
+  claim_by(base_datum(), pot_value(), 0, alice_key, 199, 1_350, 1_400)
+}
+
+test final_dust_claim_settles_without_fee() {
+  let datum = with_claimed(base_datum(), 0, 300 * ada - 199)
+  claim_by(datum, pot_value(), 0, alice_key, 199, 1_350, 1_400)
+}
+
+fn many_members(n: Int) -> List<ByteArray> {
+  if n == 0 {
+    []
+  } else {
+    [
+      bytearray.push(
+        #"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        n,
+      ),
+      ..many_members(n - 1)
+    ]
+  }
+}
+
+test create_with_max_members() {
+  let members = many_members(rules.max_members)
+  expect [first, ..] = members
+  let datum = PotDatum {
+    ..base_datum(),
+    team: WalletConfig { members, threshold: 1 },
+  }
+  create(create_tx(datum, [first], nft(), pot_address()))
+}
+
+test create_with_too_many_members_fails() fail {
+  let members = many_members(rules.max_members + 1)
+  expect [first, ..] = members
+  let datum = PotDatum {
+    ..base_datum(),
+    team: WalletConfig { members, threshold: 1 },
+  }
+  create(create_tx(datum, [first], nft(), pot_address()))
+}
+
+// Fee settings guards. propose_auth = m1, apply_auth = m2.
+
+const day = 86_400_000
+
+fn settings_ref() -> OutputReference {
+  settings_input(settings_policy, bps).output_reference
+}
+
+fn settings_spend(
+  delay: Int,
+  redeemer: settings_types.SpendRedeemer,
+  self: Transaction,
+) -> Bool {
+  payday_settings.payday_settings.spend(
+    seed(),
+    VerificationKey(m1),
+    VerificationKey(m2),
+    delay,
+    settings_token,
+    Some(
+      SettingsDatum { current: settings_fee(bps), next: None, next_apply: None },
+    ),
+    redeemer,
+    settings_ref(),
+    self,
+  )
+}
+
+fn settings_fee(fee_bps: Int) -> Data {
+  let fee: Data = FeeConfig { fee_bps, fee_address: key(fee_key) }
+  fee
+}
+
+fn close_settings_tx() -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [settings_input(settings_policy, bps)],
+    mint: assets.from_asset(settings_policy, settings_token, -1),
+    extra_signatories: [m2],
+  }
+}
+
+test library_settings_close_would_pass() {
+  // Control: the plain library rule lets apply_auth close the settings...
+  reference.reference_spend(
+    VerificationKey(m1),
+    VerificationKey(m2),
+    day,
+    Some(
+      SettingsDatum { current: settings_fee(bps), next: None, next_apply: None },
+    ),
+    SettingsClose,
+    settings_ref(),
+    close_settings_tx(),
+    payday_settings.fee_settings_valid,
+  )
+}
+
+test fee_settings_cannot_be_closed_fails() fail {
+  // ...but Payday's settings refuse, so no one can freeze every pot's claims.
+  settings_spend(day, SettingsClose, close_settings_tx())
+}
+
+fn propose_tx(delay: Int) -> Transaction {
+  let input = settings_input(settings_policy, bps)
+  let proposed = SettingsDatum {
+    current: settings_fee(bps),
+    next: Some(settings_fee(100)),
+    next_apply: Some(10_000 + delay),
+  }
+  Transaction {
+    ..placeholder,
+    inputs: [input],
+    outputs: [Output { ..input.output, datum: InlineDatum(proposed) }],
+    extra_signatories: [m1],
+    validity_range: interval.between(9_000, 10_000),
+  }
+}
+
+test fee_change_proposal_with_a_day_notice() {
+  settings_spend(day, Propose { out_ix: 0 }, propose_tx(day))
+}
+
+test fee_settings_with_short_delay_fails() fail {
+  // A deployment with no delay would let a fee rise apply instantly.
+  settings_spend(0, Propose { out_ix: 0 }, propose_tx(0))
 }
