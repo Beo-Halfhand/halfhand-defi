@@ -9,6 +9,7 @@ import { MeshWallet, YaciProvider, type NetworkInput } from "@meshsdk/core";
 import {
   assertPreprod,
   createProvider as providerFor,
+  missingPreprodKey,
   providerSource,
   resolveNetwork as networkFor,
   type ChainProvider,
@@ -99,7 +100,7 @@ export function loadEnv(
     missing.push(
       target === "devnet"
         ? "INDEXER_URL (start a devnet: just -f ../devnet/Justfile dev)"
-        : "BLOCKFROST_PROJECT_ID or DEMETER_API_KEY",
+        : missingPreprodKey(),
     );
   }
   const mnemonicRaw = read(process.env, "MNEMONIC");

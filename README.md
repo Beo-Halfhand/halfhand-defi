@@ -82,6 +82,7 @@ reads the same file.
 | `CARDANO_NETWORK` | Always `preprod` for this project. |
 | `DEMETER_API_KEY` | Chain access for preprod through [Demeter](https://demeter.run). |
 | `BLOCKFROST_PROJECT_ID` | Alternative chain access through [Blockfrost](https://blockfrost.io), used when there is no Demeter key. |
+| `PAYDAY_PROVIDER` | Optional: `demeter` or `blockfrost` to use that provider only, even when both keys are set. Blank: Demeter wins. |
 | `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` | Written by `just -f devnet/Justfile dev` when a local devnet is running. Leave them blank or commented out otherwise. A devnet is only used when asked for by name (`--network devnet`, `network=devnet`, `just -f off-chain/Justfile test-devnet`); while `INDEXER_URL` is set, preprod commands stop and say so. |
 | `PAYDAY_DEPLOY_SKEY` | Absolute path (or one starting with `~/`) to the deployer's cardano-cli payment signing key file, for the deploy and for off-chain commands such as `mint-pdusd`. Keep the key outside this folder; the key itself never goes in `.env`. |
 | `MNEMONIC` | Off-chain only, optional: a seed phrase to sign with instead of `PAYDAY_DEPLOY_SKEY`. Leave it blank to use the key file. |
@@ -90,10 +91,14 @@ reads the same file.
 | `PAYDAY_FEE_ADDRESS` | Deploy only, optional: where fees go (default: the deployer's address). |
 | `PAYDAY_FEE_DELAY_MS` | Deploy only, optional: notice before a fee change applies (default and minimum: one day). |
 
-The deploy and the off-chain commands choose chain access the same way:
-Demeter when `DEMETER_API_KEY` is set, else Blockfrost when
-`BLOCKFROST_PROJECT_ID` is set. Each off-chain command first prints one line
-naming it, such as `network: preprod via Blockfrost`, and never a key.
+Built and tested on Demeter (preferred); any Blockfrost-compatible key works.
+
+The deploy, the off-chain commands and the app choose chain access the same
+way: Demeter when `DEMETER_API_KEY` is set, else Blockfrost when
+`BLOCKFROST_PROJECT_ID` is set, unless `PAYDAY_PROVIDER` names one. Each
+off-chain command first prints one line naming it, such as
+`network: preprod via Blockfrost`, and the app's server prints
+`chain: preprod via Blockfrost` when it starts; never a key.
 
 Never commit `.env` or a signing key.
 

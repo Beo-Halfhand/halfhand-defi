@@ -17,7 +17,7 @@ const FAKE = {
 };
 const KEYS = [
   "CARDANO_NETWORK", "BLOCKFROST_PROJECT_ID", "DEMETER_API_KEY", "INDEXER_URL",
-  "YACI_ADMIN_URL", "MNEMONIC", "PAYDAY_DEPLOY_SKEY",
+  "YACI_ADMIN_URL", "MNEMONIC", "PAYDAY_DEPLOY_SKEY", "PAYDAY_PROVIDER",
 ];
 
 function setEnv(values: Partial<Record<(typeof KEYS)[number], string>>) {
@@ -57,6 +57,35 @@ describe("provider choice (the deploy component's)", () => {
     expect(providerSource("preprod")).toBe("Demeter (DEMETER_API_KEY)");
     setEnv({ DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
     expect(providerSource("preprod")).toBe("Demeter (DEMETER_API_KEY)");
+  });
+
+  it("PAYDAY_PROVIDER picks one by name: blockfrost even when a Demeter key is set, and back", () => {
+    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
+    expect(providerSource("preprod")).toBe("Blockfrost (BLOCKFROST_PROJECT_ID)");
+    expect(createProvider("preprod")).toBeInstanceOf(BlockfrostProvider);
+    setEnv({ PAYDAY_PROVIDER: "Demeter", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
+    expect(providerSource("preprod")).toBe("Demeter (DEMETER_API_KEY)");
+  });
+
+  it("a provider asked for by name without its key stops, naming the key, never swapping", () => {
+    setEnv({ PAYDAY_PROVIDER: "demeter", BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
+    expect(providerSource("preprod")).toBeNull();
+    expect(() => createProvider("preprod")).toThrow(/DEMETER_API_KEY \(PAYDAY_PROVIDER is demeter\)/);
+    const r = loadEnv("preprod", []);
+    expect(!r.ok && r.missing).toEqual(["DEMETER_API_KEY (PAYDAY_PROVIDER is demeter)"]);
+    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
+    expect(() => createProvider("preprod")).toThrow(/BLOCKFROST_PROJECT_ID \(PAYDAY_PROVIDER is blockfrost\)/);
+  });
+
+  it("refuses any other PAYDAY_PROVIDER", () => {
+    setEnv({ PAYDAY_PROVIDER: "koios", DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
+    expect(() => providerSource("preprod")).toThrow(/demeter or blockfrost/);
+  });
+
+  it("the network line names the provider PAYDAY_PROVIDER picked", () => {
+    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
+    const r = loadEnv("preprod", []);
+    expect(r.ok && networkLine(r.env)).toBe("network: preprod via Blockfrost");
   });
 
   it("INDEXER_URL never makes preprod go to a devnet", () => {
@@ -124,6 +153,6 @@ describe("the preprod guard", () => {
   it("names what is missing, by key", () => {
     const r = loadEnv("preprod", []);
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.missing).toEqual(["BLOCKFROST_PROJECT_ID or DEMETER_API_KEY", "MNEMONIC (or PAYDAY_DEPLOY_SKEY)"]);
+    expect(!r.ok && r.missing).toEqual(["DEMETER_API_KEY or BLOCKFROST_PROJECT_ID", "MNEMONIC (or PAYDAY_DEPLOY_SKEY)"]);
   });
 });

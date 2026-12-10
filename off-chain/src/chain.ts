@@ -2,7 +2,8 @@
 // copied (see the <shared-chain> block). Values are read, never printed.
 //
 //   preprod  Demeter when DEMETER_API_KEY is set, else Blockfrost when
-//            BLOCKFROST_PROJECT_ID is set. Checked to really be preprod.
+//            BLOCKFROST_PROJECT_ID is set; PAYDAY_PROVIDER=demeter|blockfrost
+//            picks one by name. Checked to really be preprod.
 //   devnet   only when asked for by name (`--network devnet`, or
 //            PAYDAY_TEST_DEVNET=1 for the devnet tests); its address is
 //            INDEXER_URL, which `just -f devnet/Justfile dev` writes.
@@ -21,11 +22,39 @@ export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 const env = (name: string) => (process.env[name] ?? "").trim();
 
+export type PreprodProvider = "demeter" | "blockfrost";
+
+/**
+ * The preprod provider to use. PAYDAY_PROVIDER (demeter or blockfrost) picks
+ * one by name, and then only that one: its key must be set. Unset, Demeter
+ * wins when both keys are set. Null when nothing usable is set.
+ */
+export function preprodProvider(): PreprodProvider | null {
+  const asked = env("PAYDAY_PROVIDER").toLowerCase();
+  if (asked !== "" && asked !== "demeter" && asked !== "blockfrost") {
+    throw new Error("PAYDAY_PROVIDER must be demeter or blockfrost (or blank).");
+  }
+  if (asked === "demeter") return env("DEMETER_API_KEY") ? "demeter" : null;
+  if (asked === "blockfrost") return env("BLOCKFROST_PROJECT_ID") ? "blockfrost" : null;
+  if (env("DEMETER_API_KEY")) return "demeter";
+  if (env("BLOCKFROST_PROJECT_ID")) return "blockfrost";
+  return null;
+}
+
+/** The setting a preprod run still needs, by name. */
+export function missingPreprodKey(): string {
+  const asked = env("PAYDAY_PROVIDER").toLowerCase();
+  if (asked === "demeter") return "DEMETER_API_KEY (PAYDAY_PROVIDER is demeter)";
+  if (asked === "blockfrost") return "BLOCKFROST_PROJECT_ID (PAYDAY_PROVIDER is blockfrost)";
+  return "DEMETER_API_KEY or BLOCKFROST_PROJECT_ID";
+}
+
 /** Which provider the environment names, without exposing any value. */
 export function providerSource(target: Target): string | null {
   if (target === "devnet") return env("INDEXER_URL") ? "local devnet (INDEXER_URL)" : null;
-  if (env("DEMETER_API_KEY")) return "Demeter (DEMETER_API_KEY)";
-  if (env("BLOCKFROST_PROJECT_ID")) return "Blockfrost (BLOCKFROST_PROJECT_ID)";
+  const p = preprodProvider();
+  if (p === "demeter") return "Demeter (DEMETER_API_KEY)";
+  if (p === "blockfrost") return "Blockfrost (BLOCKFROST_PROJECT_ID)";
   return null;
 }
 
@@ -36,13 +65,12 @@ export function createProvider(target: Target): ChainProvider {
     const admin = env("YACI_ADMIN_URL");
     return admin ? new YaciProvider(url, admin) : new YaciProvider(url);
   }
-  const demeter = env("DEMETER_API_KEY");
-  if (demeter) {
-    return new BlockfrostProvider(`https://${demeter}.cardano-preprod.blockfrost-m1.demeter.run/api/v0`);
+  const p = preprodProvider();
+  if (p === "demeter") {
+    return new BlockfrostProvider(`https://${env("DEMETER_API_KEY")}.cardano-preprod.blockfrost-m1.demeter.run/api/v0`);
   }
-  const blockfrost = env("BLOCKFROST_PROJECT_ID");
-  if (blockfrost) return new BlockfrostProvider(blockfrost);
-  throw new Error("No preprod provider: set DEMETER_API_KEY or BLOCKFROST_PROJECT_ID in .env.");
+  if (p === "blockfrost") return new BlockfrostProvider(env("BLOCKFROST_PROJECT_ID"));
+  throw new Error(`No preprod provider: set ${missingPreprodKey()} in .env.`);
 }
 
 /** Preprod by name; a devnet as a custom network with its own slot clock. */

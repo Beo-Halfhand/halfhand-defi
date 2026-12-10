@@ -7,23 +7,26 @@ import { defineConfig, type ProxyOptions } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import wasm from "vite-plugin-wasm";
 
+import { chooseProvider } from "./provider";
+
 // The provider key never reaches the browser. The dev/preview server reads it
 // from the root .env (the project's connection seam) and forwards the page's
 // requests to /chain on to the provider, adding the key on the way out.
 //
 //   DEMETER_API_KEY        → Demeter's Blockfrost-compatible API (default)
 //   BLOCKFROST_PROJECT_ID  → Blockfrost (fallback)
+//   PAYDAY_PROVIDER        → demeter or blockfrost: use that one only
 //
 // The frontend is preprod-only, so it never follows INDEXER_URL to a devnet.
 for (const path of [resolve(__dirname, "../.env"), resolve(__dirname, ".env.local")]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
 }
 
-const demeterKey = (process.env.DEMETER_API_KEY ?? "").trim();
-const blockfrostKey = (process.env.BLOCKFROST_PROJECT_ID ?? "").trim();
+const chosen = chooseProvider(process.env);
 
 function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
-  if (demeterKey) {
+  if (chosen.source === "demeter") {
+    const demeterKey = chosen.key;
     return {
       source: "demeter",
       proxy: {
@@ -35,7 +38,8 @@ function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
       },
     };
   }
-  if (blockfrostKey) {
+  if (chosen.source === "blockfrost") {
+    const blockfrostKey = chosen.key;
     return {
       source: "blockfrost",
       proxy: {
@@ -52,6 +56,8 @@ function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
 }
 
 const { source, proxy } = chainProxy();
+// One line at start-up naming the provider, never the key.
+console.log(`chain: preprod via ${source === "demeter" ? "Demeter" : source === "blockfrost" ? "Blockfrost" : "nothing yet (set a provider key in ../.env)"}`);
 
 // Payday's preprod launch record, written by the deploy component
 // (deployments/preprod.json), and the demo's test dollar (preprod.pdusd.json).
