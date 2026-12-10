@@ -1,0 +1,220 @@
+# Payday: team treasury and payroll
+
+## 1. Overview
+
+A team of M members, N of whom must sign (N-of-M), keeps a **pot**: a treasury
+UTxO that holds the payroll funds in one asset (ADA or a native token) and the
+payroll itself. Each **payee** earns a fixed `amount` per `period` from a
+`start` time. Payees **pull** their own pay whenever they like:
+
+```
+claimable(t) = whole periods elapsed by t × amount − already claimed
+```
+
+The team adds and cancels payees, tops up and withdraws, and changes its own
+membership. Cancelling a payee stops future pay but never touches pay already
+earned. Every claim pays a **protocol fee** (basis points of the claim, read
+from a settings UTxO) to the protocol's fee address, enforced on chain.
+
+## 2. Actors
+
+| Actor | Who | Can do |
+|---|---|---|
+| Team | `members` with a `threshold` (smart-wallet `WalletConfig`) | With N-of-M signatures: create a pot, add/cancel/remove payees, withdraw surplus, change the team, close. Any one member: top up. |
+| Payee | Owner of the payee's address payment credential (key signature, or a script run as a withdraw-0) | Claim earned pay, to their own address. |
+| Protocol | `propose_auth` / `apply_auth` of the fee settings UTxO | Change the fee rate and fee address, with a delay, within the 5% cap. |
+
+## 3. State
+
+### 3.1 Pot UTxO
+
+Sits at the address of the `payday` script (all pots share it). Holds:
+
+- exactly 1 **pot NFT** under the `payday` policy (its identity);
+- the pay asset (`unit`), and ADA for the min-UTxO;
+- nothing else (no other tokens, no reference script);
+- an inline `PotDatum`.
+
+```
+PotDatum  = Constr 0 [ team: WalletConfig, unit: PayUnit, payees: List<Payee> ]
+WalletConfig = Constr 0 [ members: List<VerificationKeyHash>, threshold: Int ]   -- ContractsLibrary type
+PayUnit   = Constr 0 [ policy: ByteArray, name: ByteArray ]                       -- ADA = ("", "")
+Payee     = Constr 0 [ address: Address, amount: Int, start: Int (POSIX ms),
+                       period: Int (ms), claimed: Int, end: Option<Int> ]
+```
+
+`Option` is `Some = Constr 0 [x]`, `None = Constr 1 []`.
+
+### 3.2 Pot NFT name
+
+`blake2b_256(seed.transaction_id ++ seed.output_index as 2 bytes, big-endian)`,
+where `seed` is a UTxO spent by the creating transaction. The seed can be
+spent once, so the name is unique.
+
+### 3.3 Accrual
+
+```
+until      = min(t, end)              -- t if end is None
+earned(t)  = 0                                        if until <= start
+           = floor((until − start) / period) × amount otherwise
+owed(t)    = max(0, earned(t) − claimed)
+```
+
+A partial period earns nothing. `earned` never decreases as `t` grows and stops
+at `end`.
+
+### 3.4 Fee settings UTxO
+
+A ContractsLibrary settings instance (`payday_settings` validator) whose
+`SettingsDatum.current` is:
+
+```
+FeeConfig = Constr 0 [ fee_bps: Int, fee_address: Address ]
+```
+
+The settings validator only admits a `FeeConfig` with `0 <= fee_bps <= 500`.
+Changes go through the library's propose → wait `apply_delay` → apply flow, so
+teams see a fee change before it takes effect.
+
+## 4. Validators
+
+### 4.1 `payday` (mint + spend, one script hash)
+
+Parameters (applied once at deployment, never from a datum or redeemer):
+`settings_policy: PolicyId`, `settings_token_name: AssetName`, which locate the
+fee settings UTxO.
+
+**Mint redeemer** `PotMint`:
+
+| # | Constructor | Rule |
+|---|---|---|
+| 0 | `Create { seed, out_ix }` | `seed` is spent; exactly 1 token named from `seed` is minted under this policy; output `out_ix` is at this script, holds that NFT once, has an inline `PotDatum` and no reference script, holds only ADA/unit/NFT; team is valid (`0 < threshold <= distinct members`) and N-of-M signed; unit is ADA or a token not of this policy; at most 30 payees, each fresh (amount > 0, period > 0, claimed = 0, end = None, not paying into this script). |
+| 1 | `Burn` | Exactly one token under this policy, quantity −1. Safe alone: the NFT can only leave a pot through `Close`. |
+
+**Spend redeemer** `PotAction`. Every action first checks: the spent UTxO holds
+exactly one token of this policy (the pot NFT); it is the **only** input at this
+script in the transaction. Every action but `Close` requires exactly one output
+holding the NFT (the continuation), at the **same full address**, with no
+reference script, holding only ADA/unit/NFT, and with the inline datum stated
+below (compared exactly).
+
+| # | Constructor | Signed by | Time | Continuation datum | Value rule |
+|---|---|---|---|---|---|
+| 0 | `Claim { index, amount }` | payee at `index` | `now` = finite lower bound | `claimed += amount` for that payee, all else equal | pot may lose at most `amount + fee` of the unit and nothing else; `>= amount` unit paid to the payee's exact address; `>= fee` unit paid to the fee address |
+| 1 | `TopUp` | any 1 member | none | unchanged | nothing leaves; unit strictly increases |
+| 2 | `AddPayee { payee }` | N-of-M | finite upper bound `u` | `payees ++ [payee]` | nothing leaves |
+| 3 | `CancelPayee { index, end }` | N-of-M | finite upper bound `u` | that payee's `end = Some(end)` | nothing leaves |
+| 4 | `RemovePayee { index }` | N-of-M | `now` = finite lower bound | that payee deleted | nothing leaves |
+| 5 | `Withdraw` | N-of-M | finite upper bound `u` | unchanged | unit left in pot `>= Σ owed(u)` over all payees |
+| 6 | `UpdateTeam { team }` | N-of-M of old team **and** of new team | none | `team` replaced | nothing leaves |
+| 7 | `Close` | N-of-M | finite upper bound `u` | (no continuation) | `Σ owed(u) == 0`; the pot NFT is burned (−1) |
+
+Extra conditions:
+
+- `Claim`: `amount > 0` and `claimed + amount <= earned(now)`. If the fee
+  address equals the payee address, that address must receive `amount + fee`.
+- `AddPayee`: the payee is fresh (see `Create`), `payee.start >= u` (no
+  backpay), and the pot has fewer than 30 payees.
+- `CancelPayee`: the payee has no `end` yet, and `end >= u`: a cancel can't be
+  backdated to before the moment the transaction can land.
+- `RemovePayee`: the payee has `end = Some(e)` with `e <= now` and
+  `claimed >= earned(e)`: nothing more can accrue and nothing is owed.
+- `UpdateTeam`: the new team is valid.
+
+### 4.2 `payday_settings` (mint + spend)
+
+The ContractsLibrary settings validator (`contracts_library/settings/reference`),
+parameterized exactly like the library's reference `settings_typed`:
+`seed_utxo`, `propose_auth`, `apply_auth`, `apply_delay`, `settings_token_name`.
+The only difference is its admissible-value predicate: a value must decode as
+`FeeConfig` within the cap. Redeemers are the library's:
+spend `Propose { out_ix } = 0 | Apply { out_ix } = 1 | Close = 2`;
+mint `Mint { out_ix } = 0 | Burn = 1`.
+
+## 5. The fee rule
+
+```
+fee = ceil(amount × fee_bps / 10 000)
+```
+
+- Paid **by the pot, on top of** the claim: the payee receives the full
+  `amount`.
+- Paid in the pot's unit, to `fee_address` exactly (payment and stake
+  credential).
+- Read from the settings UTxO as a **reference input**, located by its NFT
+  under the `settings_policy` parameter; a missing or forged settings UTxO
+  fails the claim.
+- `fee_bps` is capped at 500 (5%) twice: by the settings validator on write and
+  by `payday` on read.
+- Rounding up means a non-zero rate never charges zero.
+
+## 6. Transactions (who signs what)
+
+| Transaction | Inputs | Outputs | Mint | Signers |
+|---|---|---|---|---|
+| Deploy fee settings (once) | settings seed | settings UTxO (NFT + `SettingsDatum{current: FeeConfig}`) | settings NFT +1 | `apply_auth` |
+| Create pot | seed (any team wallet UTxO) | pot at `out_ix` | pot NFT +1 | N-of-M team |
+| Claim | pot | pot′, payee, fee; ref input: fee settings | | payee |
+| Top up | pot | pot′ (more unit) | | 1 member |
+| Add / cancel / remove payee | pot | pot′ | | N-of-M |
+| Withdraw | pot | pot′ (≥ owed), anywhere | | N-of-M |
+| Update team | pot | pot′ | | N-of-M old + N-of-M new |
+| Close | pot | anywhere | pot NFT −1 | N-of-M |
+| Change fee | settings | settings′ (propose, then apply after delay) | | `propose_auth`, then `apply_auth` |
+
+Off-chain notes:
+
+- Deploy `payday_settings` first; its policy id and token name are the
+  `payday` parameters. Put `payday` on chain as a reference script (≈6 KB).
+- Min-UTxO ADA for the payee and fee outputs (and for a token pot's own UTxO)
+  comes from the transaction builder's wallet, not from the pot's pay unit.
+- Set the claim's validity lower bound close to the current time: claims
+  count earned pay up to the lower bound.
+
+## 7. Invariants
+
+1. **Earned pay is protected.** No team action reduces any payee's `owed`
+   below what it was: cancel can't be backdated, withdraw leaves `Σ owed`,
+   remove and close need `owed = 0`, and no team action edits `claimed`,
+   `amount`, `start` or `period` of an existing payee.
+2. **No one is paid more than earned.** Total claimed by a payee never exceeds
+   `earned` at the claim's lower bound, which is never later than real time.
+3. **Every claim pays the fee.** No claim validates without paying the fee
+   address the fee computed from the current settings.
+4. **Only the team changes the payroll.** Every datum change except `Claim`'s
+   own `claimed` bump needs N-of-M.
+5. **Pots are genuine and isolated.** Only NFT-bearing UTxOs are pots; one pot
+   per transaction; the pot keeps its full address and holds only ADA, its unit
+   and its NFT.
+6. **The team can always act.** The threshold is reachable at creation and on
+   every team change (the new team signs).
+
+Known limits, accepted for this version, are listed in
+[`../SECURITY.md`](../SECURITY.md).
+
+## 8. What comes from ContractsLibrary
+
+Library: [`input-output-hk/contracts-library`](https://github.com/input-output-hk/contracts-library),
+Aiken package `input-output-hk/contracts-library-aiken` v0.2.0.
+
+| Library piece | How Payday uses it |
+|---|---|
+| **Settings**: `settings/reference` (`reference_spend`, `reference_mint`), `SettingsDatum`, propose/apply delay | Used whole for the protocol fee. `payday_settings` is the library's reference settings validator with a `FeeConfig` predicate plugged into its `validate_datum` hook. |
+| **Settings**: `settings/utils.get_settings_datum` | How `payday` reads the fee (reference input, located by NFT, policy as a parameter). |
+| **Smart wallet**: `WalletConfig`, `checks.members_signed` | The team type and the N-of-M check, unchanged. |
+| **Authorization**: `authorization.is_authorized` | Who may claim: a key payee signs; a script payee (multisig, DAO, smart wallet) runs as a withdraw-0. |
+| **Vesting** (`vesting/linear`) | Patterns, not code: time is read from the validity range's finite lower bound; accrual is floored; one-shot seed NFTs identify instances; continuations keep the full address and stay "clean" (only listed assets). |
+| **One-shot NFT pattern** (settings, smart wallet mint) | Pot creation: seed UTxO spent, one NFT, mint and spend in one script. |
+
+What is new: the pot itself (payroll datum, step accrual, pull claims, cancel
+that keeps earned pay, withdraw that reserves owed pay) and the on-chain fee.
+
+Why not use the smart-wallet or vesting validators as they are:
+
+- The smart wallet's `Spend` always requires N-of-M signatures. Payees must
+  pull pay without the team signing, so payroll funds can't sit in a smart
+  wallet UTxO.
+- Linear vesting releases continuously over a fixed window, its datum can never
+  change (no adding or cancelling payees), and its `Cancel` hands the locker
+  everything left, **including vested but unclaimed** funds. Payroll needs step
+  periods, an open end, and a cancel that keeps earned pay.
