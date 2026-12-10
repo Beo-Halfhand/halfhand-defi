@@ -1,9 +1,8 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point (browser-safe). Payday: team treasury and payroll.
 //
-//   import { GiftCardContract, getGiftCardValidators } from "halfhand-defi-off-chain";
+//   import { PaydayContract } from "halfhand-defi-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables) live behind the "halfhand-defi-off-chain/node"
-// subpath so they never reach a browser bundle.
-export * from "./contract.js";
+// Node-only helpers (reading .env, a mnemonic wallet, deployment files) live
+// behind the "halfhand-defi-off-chain/node" subpath.
+export * from "./blueprint.js";
+export * from "./payday/index.js";

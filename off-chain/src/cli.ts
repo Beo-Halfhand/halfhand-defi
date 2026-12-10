@@ -1,127 +1,119 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
-import { createGiftCardContractFromEnv, loadEnv, topupOnDevnet } from "./node.js";
+import { hasBundledBlueprint } from "./blueprint.js";
+import { createProvider, loadEnv, readDeployment, resolveNetwork, walletFromEnv, writeDeployment } from "./node.js";
+import { PaydayContract } from "./payday/contract.js";
+import { resolveScripts, type Deployment } from "./payday/scripts.js";
+import { TxBuilder } from "@meshsdk/core";
 
-// Runnable entry point for `just dev` / `npm start` and the `create` / `redeem`
-// commands. It submits real transactions when the blueprint is bundled and the
-// required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
+// Payday operator commands. Reads ../.env (connection) and .env.local / .env
+// (MNEMONIC: the deploying wallet). Prints public facts only, never keys.
 //
-//   npm start                       # status: blueprint + env readiness
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
-
-function printStatus(): void {
-  if (!hasBundledBlueprint()) {
-    console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
-    return;
-  }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
-  const env = loadEnv();
-  if (env.ok) {
-    console.log("Environment ready.");
-    console.log("Run a transaction:");
-    console.log("  npx tsx src/cli.ts create <tokenName> <lovelace>");
-    console.log("  npx tsx src/cli.ts redeem <createTxHash>");
-  } else {
-    console.log("To submit transactions, set the following (see .env.example):");
-    for (const key of env.missing) console.log(`  - ${key}`);
-  }
-}
+//   npm start                              status
+//   npx tsx src/cli.ts deploy <feeBps> <feeAddress>   fee settings + reference script
+//   npx tsx src/cli.ts mint-tusd <whole dollars> [toAddress]
+//   npx tsx src/cli.ts pots                 list pots
 
 function requireEnv() {
-  if (!hasBundledBlueprint()) {
-    throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
-    );
-  }
+  if (!hasBundledBlueprint()) throw new Error("No blueprint bundled. Build on-chain first: just -f ../on-chain/Justfile build");
   const env = loadEnv();
-  if (!env.ok) {
-    throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
-    );
-  }
+  if (!env.ok) throw new Error(`Missing configuration: ${env.missing.join(", ")}. See ../.env.example.`);
   return env.env;
 }
 
-async function create(tokenName: string, lovelace: string): Promise<void> {
+const networkName = (env: ReturnType<typeof requireEnv>) => (env.provider.kind === "yaci" ? "devnet" : env.network);
+
+async function wire() {
   const env = requireEnv();
-  const { contract, wallet, provider } = await createGiftCardContractFromEnv({ env });
-
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Once it is confirmed on chain, redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
+  const provider = createProvider(env.provider);
+  const wallet = await walletFromEnv(env, provider);
+  const network = await resolveNetwork(env, provider);
+  return { env, provider, wallet, network, name: networkName(env) };
 }
 
-async function redeem(createTxHash: string): Promise<void> {
-  const env = requireEnv();
-  const { contract } = await createGiftCardContractFromEnv({ env });
+async function confirm(built: { txHash: string; awaitInclusion: (o?: object) => Promise<unknown> }) {
+  console.log(`  submitted ${built.txHash}; waiting for it to land…`);
+  await built.awaitInclusion();
+}
 
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
-    throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
-    );
+async function deploy(feeBps: string, feeAddress: string) {
+  const { env, provider, wallet, network, name } = await wire();
+  let dep = readDeployment(name);
+  if (!dep?.settings.utxo) {
+    const { built, deployment } = await PaydayContract.deploySettings({
+      provider, network, wallet, feeBps: Number(feeBps), feeAddress: feeAddress || (await wallet.getChangeAddress()), networkName: name,
+    });
+    await built.sign();
+    await built.submit();
+    await confirm(built);
+    dep = deployment;
+    writeDeployment(dep);
+    console.log("Fee settings deployed.");
   }
-
-  const built = await contract.redeemGiftCard(giftCardUtxo);
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
-}
-
-async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
-
-  switch (command) {
-    case undefined:
-    case "status":
-      printStatus();
-      break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
-      }
-      await create(args[0]!, args[1]!);
-      break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
-      }
-      await redeem(args[0]!);
-      break;
-    default:
-      throw new Error(`Unknown command "${command}". Use: status | create | redeem`);
+  if (!dep.paydayRef) {
+    const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, deployment: dep });
+    const built = await c.publishReferenceScript();
+    await built.sign();
+    await built.submit();
+    await confirm(built);
+    dep = { ...dep, paydayRef: { txHash: built.txHash, outputIndex: 0 } };
+    writeDeployment(dep);
+    console.log("Payday reference script published.");
   }
+  printDeployment(dep);
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+async function mintTusd(dollars: string, to?: string) {
+  const { env, provider, wallet, network, name } = await wire();
+  const dep = readDeployment(name);
+  if (!dep) throw new Error(`Deploy first (no deployments/${name}.json).`);
+  const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, deployment: dep });
+  const res = await c.mintTestDollar(BigInt(dollars) * 1_000_000n, to);
+  await res.built.sign();
+  await res.built.submit();
+  await confirm(res.built);
+  writeDeployment({ ...dep, testDollar: { unit: res.unit, policyId: res.policyId, name: res.name, label: "tUSD (test)", issuerKeyHash: res.issuerKeyHash } });
+  console.log(`Minted ${dollars} tUSD (test). Unit: ${res.unit}`);
+}
+
+async function pots() {
+  const { env, provider, wallet, network, name } = await wire();
+  const dep = readDeployment(name);
+  if (!dep) throw new Error(`Deploy first (no deployments/${name}.json).`);
+  const c = new PaydayContract({ provider, network, networkId: env.networkId, wallet, deployment: dep });
+  for (const p of await c.pots())
+    console.log(`${p.id}  team ${p.datum.team.threshold}-of-${p.datum.team.members.length}  payees ${p.datum.payees.length}  balance ${p.balance}`);
+}
+
+function printDeployment(dep: Deployment) {
+  // Addresses only need the testnet prefix; devnet and preprod share it.
+  const s = resolveScripts(dep, new TxBuilder({ network: "preprod" }));
+  console.log(`Settings policy id:  ${s.settingsPolicyId}`);
+  console.log(`Settings address:    ${s.settingsAddress}`);
+  console.log(`Payday script hash:  ${s.paydayHash}  (pot NFT policy id)`);
+  console.log(`Payday address:      ${s.paydayAddress}`);
+  console.log(`Reference script:    ${dep.paydayRef?.txHash}#${dep.paydayRef?.outputIndex}`);
+}
+
+async function status() {
+  console.log(hasBundledBlueprint() ? "Blueprint bundled." : "No blueprint bundled: just -f ../on-chain/Justfile build");
+  const env = loadEnv();
+  if (!env.ok) {
+    console.log("To submit transactions, set (see ../.env.example):");
+    for (const k of env.missing) console.log(`  - ${k}`);
+    return;
+  }
+  const name = networkName(env.env);
+  const dep = readDeployment(name);
+  console.log(`Network: ${name}. Deployment: ${dep ? "recorded" : "none yet (run deploy)"}.`);
+  if (dep) printDeployment(dep);
+}
+
+const [cmd, ...args] = process.argv.slice(2);
+const run: Record<string, () => Promise<void>> = {
+  deploy: () => deploy(args[0] ?? "100", args[1] ?? ""),
+  "mint-tusd": () => mintTusd(args[0] ?? "100000", args[1]),
+  pots,
+};
+(run[cmd ?? ""] ?? status)().catch((e) => {
+  console.error(`✗ ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
 });

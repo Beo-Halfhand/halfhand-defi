@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -9,7 +11,8 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
-import { GiftCardContract } from "./contract.js";
+import { PaydayContract } from "./payday/contract.js";
+import type { Deployment } from "./payday/scripts.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -38,7 +41,7 @@ export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string };
 
-export type GiftCardEnv = {
+export type PaydayEnv = {
   network: Network;
   networkId: 0 | 1;
   provider: ProviderConfig;
@@ -46,7 +49,7 @@ export type GiftCardEnv = {
 };
 
 export type EnvResult =
-  | { ok: true; env: GiftCardEnv }
+  | { ok: true; env: PaydayEnv }
   | { ok: false; missing: string[] };
 
 /**
@@ -58,7 +61,7 @@ export type EnvResult =
  * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
  * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
  * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preview).
+ * default preprod).
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
@@ -67,7 +70,7 @@ export function loadEnv(
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
 
-  const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
+  const network = (process.env.CARDANO_NETWORK ?? "preprod") as Network;
   const mnemonicRaw = process.env.MNEMONIC ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 
@@ -124,7 +127,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
  * the latest block's time and slot.
  */
 export async function resolveNetwork(
-  env: GiftCardEnv,
+  env: PaydayEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;
@@ -155,26 +158,26 @@ export async function resolveNetwork(
   });
 }
 
-/**
- * Wire up a provider (Yaci devnet or Demeter, per the environment), a
- * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
- * blueprint bundled at build time. The wallet is initialized and ready to use.
- * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
- * GiftCardContract directly.
- */
-export async function createGiftCardContractFromEnv(options: {
-  env: GiftCardEnv;
-}): Promise<{
-  contract: GiftCardContract;
-  wallet: MeshWallet;
-  provider: ChainProvider;
-}> {
-  const { env } = options;
-  // The wallet and the contract share this one provider object on purpose:
-  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
-  // 10 s), and each transaction's submit() clears that cache, so the next
-  // build sees the UTxOs the last one spent as gone.
-  const provider = createProvider(env.provider);
+// Where deployments are recorded: off-chain/deployments/<network>.json. Public
+// facts only (script hashes, UTxO references, parameters); never keys.
+const here = dirname(fileURLToPath(import.meta.url));
+export const deploymentPath = (name: string) => resolve(here, "..", "deployments", `${name}.json`);
+
+export function readDeployment(name: string): Deployment | null {
+  const p = deploymentPath(name);
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf-8")) as Deployment) : null;
+}
+
+export function writeDeployment(d: Deployment): string {
+  const p = deploymentPath(d.network);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p + ".tmp", JSON.stringify(d, null, 2) + "\n");
+  writeFileSync(p, readFileSync(p + ".tmp"));
+  return p;
+}
+
+/** A mnemonic-backed MeshWallet on the env's provider. */
+export async function walletFromEnv(env: PaydayEnv, provider: ChainProvider): Promise<MeshWallet> {
   const wallet = new MeshWallet({
     networkId: env.networkId,
     fetcher: provider,
@@ -182,15 +185,28 @@ export async function createGiftCardContractFromEnv(options: {
     key: { type: "mnemonic", words: env.mnemonic },
   });
   await wallet.init();
+  return wallet;
+}
 
-  const contract = new GiftCardContract({
+/**
+ * Wire up a provider (Yaci devnet or Demeter, per the environment), the
+ * mnemonic wallet and a PaydayContract for a recorded deployment. The wallet
+ * and the contract share one provider object on purpose (see the Justfile).
+ */
+export async function createPaydayFromEnv(options: { env: PaydayEnv; deployment: Deployment }) {
+  const { env, deployment } = options;
+  const provider = createProvider(env.provider);
+  const wallet = await walletFromEnv(env, provider);
+  const contract = new PaydayContract({
     provider,
     network: await resolveNetwork(env, provider),
+    networkId: env.networkId,
     wallet,
+    deployment,
   });
-
   return { contract, wallet, provider };
 }
+
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
  * wallet has something to spend. No-op on Demeter (use a pre-funded wallet

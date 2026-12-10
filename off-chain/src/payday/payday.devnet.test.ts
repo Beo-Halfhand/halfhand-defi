@@ -1,0 +1,226 @@
+import { existsSync } from "node:fs";
+
+import { config as loadDotenv } from "dotenv";
+import { MeshWallet, YaciProvider, type BuiltTx, type NetworkInput } from "@meshsdk/core";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { hasBundledBlueprint } from "../blueprint.js";
+import { resolveNetwork } from "../node.js";
+import { keyHashOf, PaydayContract } from "./contract.js";
+import type { Deployment } from "./scripts.js";
+
+// Every Payday flow, end to end, on a local Yaci devnet: deploy the fee
+// settings and the reference script, mint a test dollar, create a payroll
+// (2-of-3 team), fund it, add a person, top up (one member alone), claim with
+// the protocol fee, stop pay, claim the rest, remove the person, withdraw.
+// Plus the gates: a stranger can't claim, and a one-signature team action on a
+// 2-of-3 team is refused.
+//
+// Runs only when a devnet is up (INDEXER_URL in ../.env, written by
+// `just -f ../devnet/Justfile dev`) and the blueprint is bundled; else skips.
+
+for (const path of ["../.env", ".env.local", ".env"]) {
+  if (existsSync(path)) loadDotenv({ path, override: false });
+}
+const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
+const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
+const canRun = indexerUrl !== "" && hasBundledBlueprint();
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const DOLLAR = 1_000_000n;
+const PERIOD = 15_000; // 15 s pay periods
+const PAY = 10n * DOLLAR; // $10 per period
+const FEE_BPS = 100; // 1%
+const UPPER = 30_000; // tight validity window keeps the test short
+
+async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, ms = 1000): Promise<T> {
+  let last!: T;
+  for (let i = 0; i < tries; i++) {
+    try {
+      last = await fn();
+      if (ok(last)) return last;
+    } catch {
+      /* not indexed yet */
+    }
+    await wait(ms);
+  }
+  throw new Error("timed out waiting for the devnet");
+}
+
+(canRun ? describe : describe.skip)("Payday on a Yaci devnet", () => {
+  const provider = new YaciProvider(indexerUrl, adminUrl);
+  let network: NetworkInput;
+  const w: Record<"a" | "b" | "c" | "payee" | "fees" | "stranger", MeshWallet> = {} as never;
+  const addr: Record<string, string> = {};
+  let dep: Deployment;
+  let potId = "";
+  let unit = "";
+  const as = (who: keyof typeof w) =>
+    new PaydayContract({ provider, network, networkId: 0, wallet: w[who], deployment: dep, upperMs: UPPER });
+
+  /** Sign with every given wallet, submit, wait until the indexer has it. */
+  async function send(built: BuiltTx, ...signers: MeshWallet[]) {
+    await built.sign(signers.length ? { signers } : undefined);
+    await built.submit();
+    await poll(() => provider.fetchUTxOs(built.txHash), (u) => u.length > 0);
+    return built.txHash;
+  }
+  /** Run fn, expect it to fail, and return the message (so the test can show why). */
+  async function refused(fn: () => Promise<unknown>): Promise<string> {
+    try {
+      await fn();
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e) + " " + JSON.stringify((e as { details?: unknown })?.details ?? "");
+      console.log("refused as expected:", msg.slice(0, 300));
+      return msg;
+    }
+    throw new Error("expected the transaction to be refused, but it went through");
+  }
+  const balance = async (who: string, u: string) =>
+    (await provider.fetchAddressUTxOs(addr[who])).reduce(
+      (s, x) => s + BigInt(x.output.amount.find((a) => a.unit === u)?.quantity ?? "0"),
+      0n,
+    );
+
+  // The devnet faucet refuses a second payout until its last one lands: retry.
+  async function topup(address: string, ada: string) {
+    for (let i = 0; ; i++) {
+      try {
+        return await provider.addressTopup(address, ada);
+      } catch (e) {
+        if (i >= 20) throw e;
+        await wait(1500);
+      }
+    }
+  }
+
+  beforeAll(async () => {
+    for (const k of Object.keys({ a: 0, b: 0, c: 0, payee: 0, fees: 0, stranger: 0 }) as (keyof typeof w)[]) {
+      const brewed = MeshWallet.brew();
+      const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
+      w[k] = new MeshWallet({ networkId: 0, fetcher: provider, submitter: provider, key: { type: "mnemonic", words } });
+      await w[k].init();
+      addr[k] = await w[k].getChangeAddress();
+      if (k !== "fees") {
+        await topup(addr[k], "10"); // collateral
+        await topup(addr[k], "2000");
+      }
+    }
+    for (const k of ["a", "b", "c", "payee", "stranger"])
+      await poll(() => provider.fetchAddressUTxOs(addr[k]), (u) => u.length >= 2);
+    network = await resolveNetwork(
+      { network: "preprod", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [] },
+      provider,
+    );
+  }, 300_000);
+
+  it("deploys the fee settings and the reference script", async () => {
+    const { built, deployment } = await PaydayContract.deploySettings({
+      provider, network, wallet: w.a, feeBps: FEE_BPS, feeAddress: addr.fees, networkName: "devnet",
+    });
+    await send(built);
+    dep = deployment;
+    const ref = await as("a").publishReferenceScript();
+    await send(ref);
+    dep = { ...dep, paydayRef: { txHash: ref.txHash, outputIndex: 0 } };
+    const { fee } = await as("a").feeSettings();
+    expect(fee).toEqual({ feeBps: FEE_BPS, feeAddress: addr.fees });
+  }, 180_000);
+
+  it("mints the test dollar", async () => {
+    const res = await as("a").mintTestDollar(5_000n * DOLLAR);
+    await send(res.built);
+    unit = res.unit;
+    expect(await balance("a", unit)).toBe(5_000n * DOLLAR);
+    // Members b and c get some to fund with.
+    const c = await as("a").mintTestDollar(500n * DOLLAR, addr.c);
+    await send(c.built);
+  }, 120_000);
+
+  it("creates a 2-of-3 payroll in test dollars (two approvers sign)", async () => {
+    const team = { members: [addr.a, addr.b, addr.c].map(keyHashOf), threshold: 2 };
+    const { built, potId: id } = await as("a").createPot({
+      team,
+      unit: { policy: unit.slice(0, 56), name: unit.slice(56) },
+      deposit: 100n * DOLLAR,
+      signers: team.members.slice(0, 2),
+    });
+    await send(built, w.a, w.b);
+    potId = id;
+    const pot = await as("a").pot(potId);
+    expect(pot.balance).toBe(100n * DOLLAR);
+    expect(pot.datum.team).toEqual(team);
+  }, 120_000);
+
+  it("refuses a team change signed by only one of the two needed approvers", async () => {
+    const why = await refused(async () => {
+      const built = await as("a").addPayee(potId, { address: addr.payee, amount: PAY, period: PERIOD }, [keyHashOf(addr.a)]);
+      await send(built);
+    });
+    // Refused by the validator when the script ran, not by anything else.
+    expect(why).toMatch(/script|evaluat|valid|fail/i);
+    expect((await as("a").pot(potId)).datum.payees).toHaveLength(0);
+  }, 120_000);
+
+  it("adds a person (two approvers sign)", async () => {
+    const signers = [addr.a, addr.b].map(keyHashOf);
+    const built = await as("a").addPayee(potId, { address: addr.payee, amount: PAY, period: PERIOD }, signers);
+    await send(built, w.a, w.b);
+    const pot = await as("a").pot(potId);
+    expect(pot.datum.payees).toHaveLength(1);
+    expect(pot.datum.payees[0].start).toBeGreaterThanOrEqual(Date.now() - 60_000);
+  }, 120_000);
+
+  it("funds payroll (a member) and tops up (another member, alone)", async () => {
+    await send(await as("a").topUp(potId, 50n * DOLLAR));
+    await send(await as("c").topUp(potId, 25n * DOLLAR));
+    expect((await as("a").pot(potId)).balance).toBe(175n * DOLLAR);
+  }, 120_000);
+
+  it("won't let a stranger claim someone else's pay", async () => {
+    const pot = await as("a").pot(potId);
+    await wait(Math.max(0, pot.datum.payees[0].start + PERIOD + 25_000 - Date.now()));
+    const why = await refused(async () => {
+      const { built } = await as("stranger").claim(potId, 0, [keyHashOf(addr.stranger)]);
+      await send(built);
+    });
+    expect(why).toMatch(/script|evaluat|valid|fail/i);
+    expect((await as("a").pot(potId)).datum.payees[0].claimed).toBe(0n);
+  }, 180_000);
+
+  it("pays the person what they earned, and the fee (rounded down) to the fee address", async () => {
+    const before = await as("a").pot(potId);
+    const { built, amount, fee } = await as("payee").claim(potId, 0);
+    await send(built);
+    expect(amount % PAY).toBe(0n);
+    expect(amount).toBeGreaterThanOrEqual(PAY);
+    expect(fee).toBe((amount * BigInt(FEE_BPS)) / 10_000n);
+    expect(await balance("payee", unit)).toBe(amount);
+    expect(await balance("fees", unit)).toBe(fee);
+    const after = await as("a").pot(potId);
+    expect(after.balance).toBe(before.balance - amount - fee);
+    expect(after.datum.payees[0].claimed).toBe(amount);
+  }, 180_000);
+
+  it("stops pay, settles the rest, and removes the person", async () => {
+    const signers = [addr.a, addr.c].map(keyHashOf);
+    await send(await as("a").cancelPayee(potId, 0, signers), w.a, w.c);
+    const stopped = (await as("a").pot(potId)).datum.payees[0];
+    expect(stopped.end).not.toBeNull();
+    // Wait until the stop time is safely in the past, then the payee takes the rest.
+    await wait(Math.max(0, stopped.end! + 25_000 - Date.now()));
+    const owedNow = (await as("payee").quote(potId, 0)).owed;
+    if (owedNow > 0n) await send((await as("payee").claim(potId, 0)).built);
+    await send(await as("a").removePayee(potId, 0, signers), w.a, w.c);
+    expect((await as("a").pot(potId)).datum.payees).toHaveLength(0);
+  }, 300_000);
+
+  it("withdraws what nobody is owed", async () => {
+    const pot = await as("a").pot(potId);
+    const signers = [addr.a, addr.b].map(keyHashOf);
+    const before = await balance("a", unit);
+    await send(await as("a").withdraw(potId, pot.balance, addr.a, signers), w.a, w.b);
+    expect((await as("a").pot(potId)).balance).toBe(0n);
+    expect(await balance("a", unit)).toBe(before + pot.balance);
+  }, 120_000);
+});
