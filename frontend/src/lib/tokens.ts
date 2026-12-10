@@ -14,11 +14,27 @@ export type Token = {
 };
 
 export const TOKENS: Token[] = [
-  { id: "usdcx", label: "US dollars (USDCx)", blurb: "A digital dollar: $1 stays $1.", unit: __USDCX_UNIT__, decimals: 6, dollars: true },
+  {
+    id: "usdcx",
+    // On preprod the demo pays in a test dollar we minted; mainnet pays in USDCx.
+    label: __DOLLAR_IS_TEST__ ? "US dollars (tUSD, test)" : "US dollars (USDCx)",
+    blurb: __DOLLAR_IS_TEST__ ? "Test dollars for the demo. On mainnet: USDCx." : "A digital dollar: $1 stays $1.",
+    unit: __USDCX_UNIT__,
+    decimals: 6,
+    dollars: true,
+  },
   { id: "ada", label: "ADA", blurb: "Cardano's own currency. Its price moves.", unit: "lovelace", decimals: 6, dollars: false },
 ];
 
 export const tokenById = (id: Token["id"]) => TOKENS.find((t) => t.id === id)!;
+
+/** The token a pot pays in, from its Mesh unit ("lovelace" for ADA). */
+export const tokenByUnit = (unit: string): Token =>
+  unit === "lovelace" || unit === ""
+    ? tokenById("ada")
+    : unit === __USDCX_UNIT__
+      ? tokenById("usdcx")
+      : { id: "usdcx", label: "Other token", blurb: "", unit, decimals: 0, dollars: false };
 
 /** Base units → "$1,250.00" or "1,250 ADA". */
 export function money(amount: bigint, token: Token): string {

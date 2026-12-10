@@ -7,9 +7,9 @@ import { FAUCET_URL } from "./lib/format";
 import { demoMode, paymentsLive } from "./lib/payday";
 import { money, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, type WalletInfo } from "./lib/wallet";
-import History from "./screens/Activity";
-import MyPayScreen from "./screens/Payee";
-import PayrollScreen from "./screens/Team";
+import History from "./screens/PaymentHistory";
+import MyPayScreen from "./screens/MyPay";
+import PayrollScreen from "./screens/Payroll";
 import { Details, Notice } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";

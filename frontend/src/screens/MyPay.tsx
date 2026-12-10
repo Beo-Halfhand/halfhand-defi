@@ -12,7 +12,7 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
   const [pay, setPay] = useState<MyPay | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const { busy, run, result } = useAction("Paid. The money is in your wallet.");
+  const { busy, run, result } = useAction("Paid. The money is in your wallet, and the payment is in Payment history.");
 
   useEffect(() => {
     if (!conn && !demoMode) {
@@ -21,7 +21,7 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
     }
     setLoading(true);
     setLoadErr(null);
-    payday.myPay(conn?.address ?? null)
+    payday.myPay(conn?.wallet ?? null)
       .then(setPay)
       .catch((e) => setLoadErr(plainError(e)))
       .finally(() => setLoading(false));
@@ -55,6 +55,9 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
             <div><dt>Already paid to you</dt><dd>{money(pay.paid, pay.token)}</dd></div>
             <div><dt>Next payday</dt><dd>{pay.nextPayday ? dateShort(pay.nextPayday) : "None scheduled"}</dd></div>
           </dl>
+          {pay.waitingForFunds && (
+            <Notice tone="warn">Part of your pay is waiting for your team to add funds. You can claim what's ready now, and the rest once they do.</Notice>
+          )}
           {pay.ready > 0n && (
             <p className="muted small">
               You get the full {money(pay.ready, pay.token)}. Payday's {(pay.feeBps / 100).toFixed(2).replace(/\.00$/, "")}% fee ({money(pay.fee, pay.token)}) is paid by your team, on top.

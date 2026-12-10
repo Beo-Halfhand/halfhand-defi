@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
@@ -53,13 +53,31 @@ function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
 
 const { source, proxy } = chainProxy();
 
+// Payday's preprod launch record, written by the deploy component
+// (deployments/preprod.json), and the demo's test dollar (preprod.tusd.json).
+// Public facts only. Absent until launch: the app then says payments are off.
+const readJson = (p: string) => (existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) : null);
+const record = readJson(resolve(__dirname, "../deployments/preprod.json"));
+const tusd = readJson(resolve(__dirname, "../deployments/preprod.tusd.json"));
+// USDCX_UNIT in .env wins; else the test dollar we minted.
+const dollarUnit = (process.env.USDCX_UNIT ?? "").trim() || (tusd?.unit ?? "");
+const dollarIsTest = !!tusd && dollarUnit === tusd.unit;
+
 export default defineConfig({
   plugins: [react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],
   define: {
     // Which provider is configured (a name, never the key).
     __CHAIN_SOURCE__: JSON.stringify(source),
     // The Preprod USDCx asset (policy id + hex name). Public, not a secret.
-    __USDCX_UNIT__: JSON.stringify((process.env.USDCX_UNIT ?? "").trim()),
+    __USDCX_UNIT__: JSON.stringify(dollarUnit),
+    __DOLLAR_IS_TEST__: JSON.stringify(dollarIsTest),
+    __PAYDAY_RECORD__: JSON.stringify(record),
+  },
+  resolve: {
+    // The Payday off-chain library (../off-chain), used from source, with this
+    // app's own copy of MeshJS so there is one instance of it in the page.
+    alias: { "payday-off-chain": resolve(__dirname, "../off-chain/src/index.ts") },
+    dedupe: ["@meshsdk/core", "@noble/hashes"],
   },
   build: { target: "es2022" },
   optimizeDeps: { esbuildOptions: { target: "es2022" } },

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { plainError } from "../lib/errors";
-import { displayName, shortAddress } from "../lib/people";
+import { publicWallet } from "../lib/people";
 import { payday, type Payment } from "../lib/payday";
 import { dateShort } from "../lib/schedule";
 import { money } from "../lib/tokens";
@@ -40,14 +40,14 @@ export default function History() {
           </li>
           {items.map((p, i) => (
             <li key={(p.txHash || "ex") + i}>
-              <span className="h-who">{displayName(p.to, p.toName)}</span>
+              <span className="h-who mono" title={p.to}>{p.toName ?? publicWallet(p.to)}</span>
               <span className="h-amt">{money(p.amount, p.token)}</span>
               <span className="h-when muted">{dateShort(p.time)}</span>
               <span className="h-fee muted"><span className="h-label">Fee </span>{money(p.fee, p.token)}</span>
               <span className="h-verify">
                 {p.txHash ? <VerifyLink txHash={p.txHash} /> : <span className="muted small">Example</span>}
               </span>
-              {p.txHash && <Details txHash={p.txHash} rows={[["Paid to wallet", shortAddress(p.to)]]} />}
+              {p.txHash && <Details txHash={p.txHash} rows={[["Paid to wallet", p.to]]} />}
             </li>
           ))}
         </ul>

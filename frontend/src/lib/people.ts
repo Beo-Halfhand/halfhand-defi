@@ -22,3 +22,6 @@ export const shortAddress = (a: string) => (a.length > 20 ? `${a.slice(0, 12)}�
 
 export const displayName = (address: string, given?: string | null) =>
   given || nameFor(address) || `Wallet ${shortAddress(address)}`;
+
+/** "addr_test1…abcd": how a wallet shows in the public payment history. */
+export const publicWallet = (a: string) => (a.length > 16 ? `${a.slice(0, 10)}…${a.slice(-4)}` : a);

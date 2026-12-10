@@ -67,7 +67,7 @@ export function useAction(doneText = "Done.") {
       {error && <Notice tone="error">{error}</Notice>}
       {tx && (
         <Notice tone="ok">
-          {doneText} It shows in Payment history within a minute. <VerifyLink txHash={tx} label="Verify on chain" />
+          {doneText} <VerifyLink txHash={tx} label="Verify on chain" />
         </Notice>
       )}
     </>

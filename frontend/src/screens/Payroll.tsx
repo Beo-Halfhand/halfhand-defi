@@ -4,14 +4,15 @@ import { useEffect, useState } from "react";
 import type { Connected } from "../App";
 import { isPreprodAddress } from "../lib/format";
 import { displayName, rememberName } from "../lib/people";
-import { payday, type Payroll } from "../lib/payday";
+import { payday, type Payroll, type Person } from "../lib/payday";
 import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
-import { Choice, Details, Field, useAction } from "../ui";
+import { plainError } from "../lib/errors";
+import { Choice, Details, Field, Notice, useAction } from "../ui";
 
 const needWallet = "Connect your wallet first.";
 
-function SetUp({ conn, token, setToken }: { conn: Connected | null; token: Token; setToken: (t: Token) => void }) {
+function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; token: Token; setToken: (t: Token) => void; onCreated: () => void }) {
   const [name, setName] = useState("");
   const [approvers, setApprovers] = useState("");
   const [needed, setNeeded] = useState("1");
@@ -40,7 +41,9 @@ function SetUp({ conn, token, setToken }: { conn: Connected | null; token: Token
           if (!valid) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
-            return payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n });
+            const hash = await payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n });
+            onCreated();
+            return hash;
           });
         }}
       >
@@ -74,32 +77,61 @@ function SetUp({ conn, token, setToken }: { conn: Connected | null; token: Token
   );
 }
 
-function People({ payroll }: { payroll: Payroll }) {
+function PersonRow({ p, payroll, conn, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; onChange: () => void }) {
+  const { busy, run, result } = useAction(p.end === undefined ? "Pay stopped." : "Removed.");
+  const next = nextPayday(p.start, p.periodMs, Date.now(), p.end);
+  const stopped = p.end !== undefined;
+  const removable = stopped && p.end! <= Date.now() - 30_000 && p.owed === 0n;
+  const act = (fn: (w: Connected["wallet"]) => Promise<string>) =>
+    run(async () => {
+      if (!conn) throw new Error(needWallet);
+      const hash = await fn(conn.wallet);
+      onChange();
+      return hash;
+    });
+  return (
+    <li>
+      <div className="person-main">
+        <strong>{displayName(p.address, p.name)}</strong>
+        <span>
+          {money(p.amount, payroll.token)} {cadence(p.start, p.periodMs)}
+        </span>
+      </div>
+      <div className="person-sub muted small">
+        {next ? `Next payday ${dateShort(next)}` : `Pay stopped ${dateShort(p.end!)}`} · {money(p.paid, payroll.token)} paid so far
+        {p.owed > 0n && ` · ${money(p.owed, payroll.token)} waiting to be claimed`}
+      </div>
+      <div className="person-actions">
+        {!stopped && (
+          <button className="btn btn-ghost btn-small" disabled={busy} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+            {busy ? "Check your wallet…" : "Stop pay"}
+          </button>
+        )}
+        {removable && (
+          <button className="btn btn-ghost btn-small" disabled={busy} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+            {busy ? "Check your wallet…" : "Remove from payroll"}
+          </button>
+        )}
+        {stopped && !removable && <span className="muted small">They keep what they earned. Remove them once it's all claimed.</span>}
+      </div>
+      <Details rows={[["Wallet", p.address]]} />
+      {result}
+    </li>
+  );
+}
+
+function People({ payroll, conn, onChange }: { payroll: Payroll; conn: Connected | null; onChange: () => void }) {
   if (payroll.people.length === 0) return <p className="muted">No one on payroll yet. Add your first person below.</p>;
   return (
     <ul className="people">
-      {payroll.people.map((p) => {
-        const next = nextPayday(p.start, p.periodMs, Date.now(), p.end);
-        return (
-          <li key={p.address}>
-            <div className="person-main">
-              <strong>{displayName(p.address, p.name)}</strong>
-              <span>
-                {money(p.amount, payroll.token)} {cadence(p.start, p.periodMs)}
-              </span>
-            </div>
-            <div className="person-sub muted small">
-              {next ? `Next payday ${dateShort(next)}` : "Pay stopped"} · {money(p.paid, payroll.token)} paid so far
-            </div>
-            <Details rows={[["Wallet", p.address]]} />
-          </li>
-        );
-      })}
+      {payroll.people.map((p) => (
+        <PersonRow key={p.address + p.index} p={p} payroll={payroll} conn={conn} onChange={onChange} />
+      ))}
     </ul>
   );
 }
 
-function AddPerson({ conn, token }: { conn: Connected | null; token: Token }) {
+function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null; token: Token; payroll: Payroll | null; onChange: () => void }) {
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [amount, setAmount] = useState("");
@@ -131,8 +163,11 @@ function AddPerson({ conn, token }: { conn: Connected | null; token: Token }) {
           if (!valid) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
+            if (!payroll) throw new Error("Set up your payroll first.");
             rememberName(address.trim(), name);
-            return payday.addPerson(conn.wallet, { address: address.trim(), name: name.trim(), amount: value!, periodMs: periodMs(freq), start: startMs });
+            const hash = await payday.addPerson(conn.wallet, payroll.id, { address: address.trim(), amount: value!, periodMs: periodMs(freq), start: startMs, approvalsNeeded: payroll.approvalsNeeded });
+            onChange();
+            return hash;
           });
         }}
       >
@@ -170,7 +205,7 @@ function AddPerson({ conn, token }: { conn: Connected | null; token: Token }) {
   );
 }
 
-function Fund({ conn, payroll, token }: { conn: Connected | null; payroll: Payroll | null; token: Token }) {
+function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payroll: Payroll | null; token: Token; onChange: () => void }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const { busy, run, result } = useAction("Payroll funded.");
@@ -205,7 +240,10 @@ function Fund({ conn, payroll, token }: { conn: Connected | null; payroll: Payro
           if (err) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
-            return payday.fund(conn.wallet, value!);
+            if (!payroll) throw new Error("Set up your payroll first.");
+            const hash = await payday.fund(conn.wallet, payroll.id, value!);
+            onChange();
+            return hash;
           });
         }}
       >
@@ -227,28 +265,35 @@ export default function PayrollScreen({ conn }: { conn: Connected | null }) {
   const [payroll, setPayroll] = useState<Payroll | null>(null);
   const [token, setToken] = useState<Token>(TOKENS[0]);
 
-  useEffect(() => {
-    payday.myPayroll(conn?.wallet ?? null).then((p) => {
-      setPayroll(p);
-      if (p) setToken(p.token);
-    }).catch(() => setPayroll(null));
-  }, [conn]);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const reload = () => {
+    setLoadErr(null);
+    payday
+      .myPayroll(conn?.wallet ?? null)
+      .then((p) => {
+        setPayroll(p);
+        if (p) setToken(p.token);
+      })
+      .catch((e) => setLoadErr(plainError(e)));
+  };
+  useEffect(reload, [conn]);
 
   return (
     <div className="stack">
+      {loadErr && <Notice tone="error">{loadErr}</Notice>}
       {payroll ? (
         <section className="card">
           <div className="card-head">
             <h2>{payroll.name}</h2>
             <span className="muted small">{payroll.approvalsNeeded} of {payroll.approvers.length} approve changes</span>
           </div>
-          <People payroll={payroll} />
+          <People payroll={payroll} conn={conn} onChange={reload} />
         </section>
       ) : (
-        <SetUp conn={conn} token={token} setToken={setToken} />
+        <SetUp conn={conn} token={token} setToken={setToken} onCreated={reload} />
       )}
-      <AddPerson conn={conn} token={token} />
-      <Fund conn={conn} payroll={payroll} token={token} />
+      <AddPerson conn={conn} token={token} payroll={payroll} onChange={reload} />
+      <Fund conn={conn} payroll={payroll} token={token} onChange={reload} />
     </div>
   );
 }

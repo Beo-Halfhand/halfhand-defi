@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { hasBundledBlueprint } from "../blueprint.js";
 import { resolveNetwork } from "../node.js";
 import { keyHashOf, PaydayContract } from "./contract.js";
+import { payments } from "./history.js";
 import type { Deployment, LaunchRecord } from "./scripts.js";
 
 // Every Payday flow, end to end, on a local Yaci devnet: deploy the fee
@@ -200,6 +201,17 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
     const after = await as("a").pot(potId);
     expect(after.balance).toBe(before.balance - amount - fee);
     expect(after.datum.payees[0].claimed).toBe(amount);
+
+    // The public payment history reads the claim back from chain data alone.
+    const fetchJson = async (path: string) => {
+      try {
+        return await provider.get(path);
+      } catch {
+        return null;
+      }
+    };
+    const list = await poll(() => payments(fetchJson, [potId], 0), (l) => l.length > 0, 30);
+    expect(list[0]).toMatchObject({ to: addr.payee, amount, fee, txHash: built.txHash });
   }, 180_000);
 
   it("stops pay, settles the rest, and removes the person", async () => {

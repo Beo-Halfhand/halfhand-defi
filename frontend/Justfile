@@ -1,10 +1,13 @@
 # Frontend component (Vite + React + MeshJS) — Payday
-# Reads the chain provider key from ../.env (DEMETER_API_KEY, or
+# Talks to Payday's preprod deployment (../deployments/preprod.json, written by
+# the deploy component). Reads the chain provider key from ../.env (DEMETER_API_KEY, or
 # BLOCKFROST_PROJECT_ID as a fallback). The key stays on the local dev server:
 # the page calls /chain and the server adds the key. Preprod only.
 
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+    @# The Payday library (../off-chain/src) carries the on-chain blueprint; refresh it.
+    @node ../off-chain/scripts/bundle-blueprint.mjs >/dev/null
 
 # Start the app on http://localhost:5173
 dev: _install

@@ -113,6 +113,7 @@ input:focus, textarea:focus, .btn:focus-visible, .tab:focus-visible { outline: 2
 
 .people { list-style: none; margin: 8px 0 0; padding: 0; }
 .people li { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.person-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 4px; }
 .person-main { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
 
 .ready { display: flex; flex-direction: column; padding: 16px; margin: 8px 0 10px; border-radius: 12px; background: #f2f7f6; border: 1px solid #bcd3cf; }
