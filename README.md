@@ -27,7 +27,7 @@ Beo Halfhand (solo).
 6. Each payout pays Payday a small fee, set to 0.5%. The contract won't let a
    payout through without it.
 
-Demo on preprod pays in tUSD (test), a token we mint; mainnet pays in USDCx.
+Demo on preprod pays in pdUSD, a test token we mint; mainnet pays in USDCx.
 
 The full rules are in [`spec/payday.md`](spec/payday.md). What each check
 protects against, and the test that proves it, is in

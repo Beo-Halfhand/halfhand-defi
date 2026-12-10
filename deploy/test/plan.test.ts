@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { deserializeAddress, pubKeyAddress, serializeAddressObj, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { feeSettings, MAX_FEE_DELAY_MS, parseArgs, readSigningKey } from "../src/args.js";
+import { feeSettings, keyAddress, MAX_FEE_DELAY_MS, parseArgs, readSigningKey } from "../src/args.js";
 import { planLaunch } from "../src/launch.js";
 import {
   ADA,
@@ -96,6 +96,14 @@ describe("command line and .env checks", () => {
     expect(() => feeSettings(address, { PAYDAY_FEE_DELAY_MS: String(MAX_FEE_DELAY_MS + 1) })).toThrow(/30 days/);
     const mainnet = serializeAddressObj(pubKeyAddress(keyHash), 1);
     expect(() => feeSettings(address, { PAYDAY_FEE_ADDRESS: mainnet })).toThrow(/testnet address/);
+  });
+  it("uses the key's plain address, as cardano-cli builds it (no stake part)", async () => {
+    // RFC 8032 test vector 1 secret key; public, never a real wallet.
+    const a = await keyAddress("5820" + "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+    const d = deserializeAddress(a);
+    expect(a.startsWith("addr_test1v")).toBe(true);
+    expect(d.stakeCredentialHash).toBe("");
+    expect(d.pubKeyHash).toMatch(/^[0-9a-f]{56}$/);
   });
   it("reads only a normal cardano-cli payment key, and never echoes it", () => {
     const dir = mkdtempSync(join(tmpdir(), "payday-key-"));

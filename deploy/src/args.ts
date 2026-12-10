@@ -2,8 +2,10 @@
 // built. Kept apart from deploy.ts so they can be unit-tested.
 import { existsSync, readFileSync } from "node:fs";
 
+import { MeshWallet, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+
 import type { Target } from "./chain.js";
-import { MAX_FEE_BPS, MIN_FEE_DELAY_MS } from "./payday.js";
+import { MAX_FEE_BPS, MIN_FEE_DELAY_MS, paymentKeyHash } from "./payday.js";
 
 /** Longest notice a fee change can be given. It is a permanent script parameter. */
 export const MAX_FEE_DELAY_MS = 30 * MIN_FEE_DELAY_MS;
@@ -69,4 +71,17 @@ export function readSigningKey(path: string): string {
     throw new Error("PAYDAY_DEPLOY_SKEY must be a normal payment signing key (cborHex 5820…).");
   }
   return cborHex;
+}
+
+/**
+ * The plain (enterprise) testnet address of a payment key: the one
+ * `cardano-cli address build --payment-verification-key-file` gives.
+ * MeshWallet's `cli` wallet returns a base address with a stake part from no
+ * key you hold, so only its payment key hash is used here.
+ */
+export async function keyAddress(cborHex: string): Promise<string> {
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "cli", payment: cborHex } });
+  await wallet.init();
+  const hash = paymentKeyHash(await wallet.getChangeAddress());
+  return serializeAddressObj(pubKeyAddress(hash), 0);
 }

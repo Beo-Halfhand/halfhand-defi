@@ -14,7 +14,7 @@
 //   PAYDAY_FEE_DELAY_MS    notice before a fee change applies (default and minimum: 1 day)
 import { relative } from "node:path";
 
-import { keySigner, MeshWallet, serializeAddressObj, pubKeyAddress } from "@meshsdk/core";
+import { keySigner, serializeAddressObj, pubKeyAddress } from "@meshsdk/core";
 
 import {
   assertPreprod,
@@ -34,7 +34,7 @@ import {
   projectRoot,
   SETTINGS_TOKEN_NAME_HEX,
 } from "./payday.js";
-import { feeSettings, parseArgs, readSigningKey } from "./args.js";
+import { feeSettings, keyAddress, parseArgs, readSigningKey } from "./args.js";
 import {
   archiveDeployment,
   type Deployment,
@@ -166,11 +166,9 @@ async function main() {
   const skeyPath = env("PAYDAY_DEPLOY_SKEY");
   if (!skeyPath) throw new Error("Set PAYDAY_DEPLOY_SKEY in .env to the path of the deployer's payment signing key.");
   const cborHex = readSigningKey(skeyPath);
-  const wallet = new MeshWallet({ networkId, fetcher: provider, submitter: provider, key: { type: "cli", payment: cborHex } });
-  await wallet.init();
-  const keyAddress = await wallet.getChangeAddress();
-  const deployerAddress = env("PAYDAY_DEPLOY_ADDRESS") || keyAddress;
-  if (paymentKeyHash(deployerAddress) !== paymentKeyHash(keyAddress)) {
+  const ownAddress = await keyAddress(cborHex);
+  const deployerAddress = env("PAYDAY_DEPLOY_ADDRESS") || ownAddress;
+  if (paymentKeyHash(deployerAddress) !== paymentKeyHash(ownAddress)) {
     throw new Error("PAYDAY_DEPLOY_ADDRESS is not an address of the key in PAYDAY_DEPLOY_SKEY.");
   }
 
