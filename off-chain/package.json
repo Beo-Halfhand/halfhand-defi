@@ -1,7 +1,7 @@
 {
   "name": "halfhand-defi-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard bindings for halfhand-defi — importable as a library",
+  "description": "Payday off-chain bindings (MeshJS): team treasury and payroll — importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
