@@ -51,10 +51,15 @@ export function useAction(doneText = "Done.") {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tx, setTx] = useState<string | null>(null);
-  async function run(fn: () => Promise<string | void>) {
+  // What the success line says is fixed when the action starts: the screen re-reads the chain
+  // before it shows, and the row it came from may have changed (after Stop pay
+  // the row has an end date, and a label picked from it would read "Removed.").
+  const [done, setDone] = useState(doneText);
+  async function run(fn: () => Promise<string | void>, text = doneText) {
     setBusy(true);
     setError(null);
     setTx(null);
+    setDone(text);
     try {
       const hash = await fn();
       if (hash) setTx(hash);
@@ -69,7 +74,7 @@ export function useAction(doneText = "Done.") {
       {error && <Notice tone="error">{error}</Notice>}
       {tx && (
         <Notice tone="ok">
-          {doneText} <VerifyLink txHash={tx} label="Verify on chain" />
+          {done} <VerifyLink txHash={tx} label="Verify on chain" />
         </Notice>
       )}
     </>

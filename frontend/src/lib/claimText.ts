@@ -31,3 +31,32 @@ export function claimCostText(p: {
     `and this ADA goes to PayDay's fee address with the fee. ${network}`
   );
 }
+
+/** Lace and most wallets keep 5 ADA aside as collateral for any payroll transaction. */
+const COLLATERAL = 5_000_000n;
+/** Network fee for a claim, with room (devnet claims cost ~0.5 ADA). */
+const NETWORK_FEE = 1_000_000n;
+/** ADA a dollar payout to the member needs to exist when there's no fee output to size it by. */
+const PAYOUT_ADA = 1_300_000n;
+
+/** About how much ADA a wallet needs to collect: collateral, the payout's and fee's ADA, the network fee. */
+export function adaToCollect(feeAda: bigint): bigint {
+  return COLLATERAL + (feeAda > 0n ? feeAda : PAYOUT_ADA) + feeAda + NETWORK_FEE;
+}
+
+/**
+ * Said before the member presses Collect when their wallet holds too little ADA
+ * (a new contractor wallet with no ADA otherwise hits an error only after pressing).
+ * Null when there's enough, or when the balance isn't known yet.
+ */
+export function lowAdaText(walletLovelace: bigint | null | undefined, feeAda: bigint): string | null {
+  if (walletLovelace === null || walletLovelace === undefined) return null;
+  const need = adaToCollect(feeAda);
+  if (walletLovelace >= need) return null;
+  const whole = (l: bigint) => String((l + 999_999n) / 1_000_000n);
+  return (
+    `Collecting needs about ${whole(need)} ADA in this wallet, and it has ${(Number(walletLovelace) / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 2 })} ADA. ` +
+    `Cardano wallets keep 5 ADA aside as a safety deposit ("collateral") for payroll transactions, and each payment carries a little ADA plus the network fee. ` +
+    `Get some ADA into this wallet first (a test-ADA faucet on Preprod), then collect.`
+  );
+}

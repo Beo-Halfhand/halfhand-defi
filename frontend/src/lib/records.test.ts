@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { classify } from "./activity";
 import { memberPaydays, rrule, topUpReminders } from "./ics";
-import { toCsv, toJson, yearToDate, type Activity } from "./records";
+import { periodRange, toCsv, toJson, yearToDate, type Activity } from "./records";
 import type { Token } from "./tokens";
 
 const DAY = 86_400_000;
@@ -80,5 +80,18 @@ describe("activity.classify: what a payroll transaction did", () => {
     expect(classify(side([payee("zz")], 0n), side([], 0n), names)[0]).toMatchObject({ kind: "change", label: "Removed a team member" });
     expect(classify(null, side([], 0n), names)[0]).toMatchObject({ kind: "change", label: "Set up payroll" });
     expect(classify(side([], $(50)), side([], $(20)), names)[0]).toMatchObject({ kind: "change", label: "Moved money out", amount: $(30) });
+  });
+});
+
+describe("periods for month end and year end", () => {
+  const now = new Date(2026, 0, 15, 10); // Jan 15, 2026, local
+  it("last month and last year cross the year boundary", () => {
+    expect(periodRange("last-month", now)).toEqual([new Date(2025, 11, 1).getTime(), new Date(2026, 0, 1).getTime()]);
+    expect(periodRange("last-year", now)).toEqual([new Date(2025, 0, 1).getTime(), new Date(2026, 0, 1).getTime()]);
+  });
+  it("this month and this year end at the next one's start; all time is everything", () => {
+    expect(periodRange("this-month", now)).toEqual([new Date(2026, 0, 1).getTime(), new Date(2026, 1, 1).getTime()]);
+    expect(periodRange("this-year", now)).toEqual([new Date(2026, 0, 1).getTime(), new Date(2027, 0, 1).getTime()]);
+    expect(periodRange("all", now)).toEqual([-Infinity, Infinity]);
   });
 });

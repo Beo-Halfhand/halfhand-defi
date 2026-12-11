@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { sumBalance, walletBalance } from "./wallet";
+import { rememberAccount, sameAccount, sumBalance, walletBalance } from "./wallet";
 
 const PDUSD = "1862f4e4" + "00".repeat(24) + "7064555344";
 const u = (amount: [string, string][]) => ({ output: { amount: amount.map(([unit, quantity]) => ({ unit, quantity })) } });
@@ -35,5 +35,25 @@ describe("wallet balance: what the chain holds, not the wallet's own count", () 
       PDUSD,
     );
     expect(b.lovelace).toBe(1_000_000n);
+  });
+});
+
+describe("sameAccount (switching accounts in the wallet without reconnecting)", () => {
+  const wallet = (addr: { v: string }) => ({ getChangeAddress: async () => addr.v });
+  it("lets the money action go on when the wallet still signs as the account shown", async () => {
+    const a = { v: "addr_test1qqaaaa" };
+    const w = wallet(a);
+    rememberAccount(w, a.v);
+    await expect(sameAccount(w)).resolves.toBeUndefined();
+  });
+  it("stops it, before anything is built, when the wallet now signs as another account", async () => {
+    const a = { v: "addr_test1qqaaaa" };
+    const w = wallet(a);
+    rememberAccount(w, a.v);
+    a.v = "addr_test1qqbbbbbbbbbbbbbbbbzzzz";
+    await expect(sameAccount(w)).rejects.toMatchObject({ code: "ACCOUNT_SWITCHED", message: expect.stringContaining("switched accounts") });
+  });
+  it("says nothing for a wallet it never saw connect", async () => {
+    await expect(sameAccount(wallet({ v: "x" }))).resolves.toBeUndefined();
   });
 });

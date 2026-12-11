@@ -13,7 +13,7 @@ import { isPreprodAddress } from "./format";
 import { dayStart } from "./schedule";
 
 export const MAX_BACK_DAYS = 90;
-export const ADDED_LATER_NOTE = "People added later start from today, so nobody can cut ahead of pay already owed.";
+export const ADDED_LATER_NOTE = "People added later start today or later (back pay is only for people listed at setup), so pay already owed to others comes first.";
 
 /** yyyy-mm-dd, `days` after (or before, when negative) the given local date. */
 export function addDays(yyyyMmDd: string, days: number): string {

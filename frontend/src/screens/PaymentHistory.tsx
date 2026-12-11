@@ -8,7 +8,7 @@ import { plainError } from "../lib/errors";
 import { download } from "../lib/ics";
 import { payday } from "../lib/payday";
 import { publicWallet } from "../lib/people";
-import { KIND_LABEL, toCsv, toJson, yearToDate, type Activity, type ActivityKind } from "../lib/records";
+import { KIND_LABEL, PERIODS, periodRange, toCsv, toJson, yearToDate, type Activity, type ActivityKind, type Period } from "../lib/records";
 import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
 import { Chip, Notice, VerifyLink, type ChipTone } from "../ui";
@@ -18,6 +18,8 @@ const date = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "sh
 
 export default function History({ conn }: { conn: Connected | null }) {
   const [items, setItems] = useState<Activity[] | null>(null);
+  const [scope, setScope] = useState<"team" | "mine" | "none">("team");
+  const [period, setPeriod] = useState<Period>("all");
   const [err, setErr] = useState<string | null>(null);
   const [member, setMember] = useState("all");
   const [kind, setKind] = useState<"all" | ActivityKind>("all");
@@ -27,7 +29,10 @@ export default function History({ conn }: { conn: Connected | null }) {
     setItems(null);
     payday
       .history(conn?.wallet ?? null)
-      .then(setItems)
+      .then((h) => {
+        setItems(h.items);
+        setScope(h.scope);
+      })
       .catch((e) => {
         setErr(plainError(e));
         setItems([]);
@@ -41,9 +46,10 @@ export default function History({ conn }: { conn: Connected | null }) {
     for (const a of items ?? []) if (a.member) m.set(a.member, a.memberName ?? publicWallet(a.member));
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [items]);
-  const shown = (items ?? []).filter((a) => (member === "all" || a.member === member) && (kind === "all" || a.kind === kind));
+  const [from, to] = periodRange(period, new Date());
+  const shown = (items ?? []).filter((a) => (member === "all" || a.member === member) && (kind === "all" || a.kind === kind) && a.time >= from && a.time < to);
   const ytd = yearToDate(items ?? []);
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = `${new Date().toISOString().slice(0, 10)}${period === "all" ? "" : `-${period}`}`;
 
   return (
     <section className="card">
@@ -55,7 +61,11 @@ export default function History({ conn }: { conn: Connected | null }) {
           <button className="btn btn-small btn-ghost" onClick={load}>Refresh</button>
         </div>
       </div>
-      <p className="muted small">Every payment is public on chain, with its own receipt anyone can check. No account needed.</p>
+      <p className="muted small">
+        {scope === "mine"
+          ? "Your own pay: every payment you collected, with its public receipt."
+          : "Every payment is public on chain, with its own receipt anyone can check. Exports hold what the filters show."}
+      </p>
 
       {ytd.length > 0 && (
         <div className="ytd" aria-label="Collected this year">
@@ -78,6 +88,12 @@ export default function History({ conn }: { conn: Connected | null }) {
             </select>
           </label>
           <label>
+            When
+            <select value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+              {PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </label>
+          <label>
             Type
             <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
               <option value="all">All types</option>
@@ -91,7 +107,13 @@ export default function History({ conn }: { conn: Connected | null }) {
 
       {err && <Notice tone="error">{err}</Notice>}
       {items === null && <p className="muted">Loading…</p>}
-      {items?.length === 0 && !err && (
+      {items?.length === 0 && !err && scope === "none" && (
+        <div className="empty">
+          <strong>No payments yet.</strong>
+          Connect your wallet to see your team's payments, or your own pay if you're a team member.
+        </div>
+      )}
+      {items?.length === 0 && !err && scope !== "none" && (
         <div className="empty">
           <strong>No payments yet.</strong>
           When your team adds funds or someone collects pay, it shows here with its own public receipt.

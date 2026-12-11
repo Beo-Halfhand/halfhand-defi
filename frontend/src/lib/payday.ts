@@ -1,4 +1,4 @@
-import type { BrowserWallet } from "@meshsdk/core";
+import { customNetwork, type BrowserWallet, type NetworkInput } from "@meshsdk/core";
 import { keyHashOf, owed, PaydayContract, type Pot } from "payday-off-chain";
 
 import { payrollActivity } from "./activity";
@@ -10,7 +10,7 @@ import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import type { Activity } from "./records";
 import { tokenByUnit, type Token } from "./tokens";
-import { walletBalance, type Balance } from "./wallet";
+import { sameAccount, walletBalance, type Balance } from "./wallet";
 
 // The screens talk to Payday only through this module, in plain terms:
 // people, amounts, schedules, payments. Underneath, every action is a real
@@ -91,13 +91,16 @@ export const demoMode = new URLSearchParams(location.search).has("demo");
 
 const notLive = () => new Error("Payments aren't switched on yet. You can try every screen; nothing is sent.");
 
+// Preprod, or in a devnet build (the bot walk-through) that devnet's own slot clock.
+const NETWORK: NetworkInput = __PAYDAY_DEVNET__ ? customNetwork({ name: "devnet", magic: __PAYDAY_DEVNET__.magic, systemStart: __PAYDAY_DEVNET__.systemStart, slotLengthMs: __PAYDAY_DEVNET__.slotLengthMs, epochLength: __PAYDAY_DEVNET__.epochLength }) : "preprod";
+
 function contractFor(wallet: BrowserWallet | null): PaydayContract {
   if (!record) throw notLive();
   // Reading needs no wallet; any object with a change address will do until one connects.
   const w = wallet ?? ({ getChangeAddress: async () => "" } as never);
   return new PaydayContract({
     provider,
-    network: "preprod",
+    network: NETWORK,
     networkId: 0,
     wallet: w,
     record,
@@ -226,6 +229,7 @@ export const payday = {
 
   createPayroll: async (w: BrowserWallet, p: NewPayroll): Promise<string> => {
     oneApproverOnly(p.approvalsNeeded);
+    await sameAccount(w);
     if (!p.token.unit) throw new Error("Dollar payroll isn't set up on this server yet (no USDCX_UNIT). Pick ADA, or ask the operator.");
     const c = contractFor(w);
     const me = await myKeyHash(w);
@@ -247,6 +251,7 @@ export const payday = {
 
   addPerson: async (w: BrowserWallet, payrollId: string, p: { address: string; amount: bigint; periodMs: number; start: number; approvalsNeeded: number }) => {
     oneApproverOnly(p.approvalsNeeded);
+    await sameAccount(w);
     const built = await contractFor(w).addPayee(payrollId, { address: p.address, amount: p.amount, period: p.periodMs, start: p.start });
     return signSendConfirm(built, payrollId);
   },
@@ -255,16 +260,19 @@ export const payday = {
   fund: async (w: BrowserWallet, payroll: Payroll, amount: bigint, confirmedNotMine = false) => {
     const blocked = fundBlocked(payroll, confirmedNotMine);
     if (blocked) throw new Error(blocked);
+    await sameAccount(w);
     return signSendConfirm(await contractFor(w).topUp(payroll.id, amount), payroll.id);
   },
 
   stopPay: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
+    await sameAccount(w);
     return signSendConfirm(await contractFor(w).cancelPayee(payrollId, index), payrollId);
   },
 
   removePerson: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
+    await sameAccount(w);
     return signSendConfirm(await contractFor(w).removePayee(payrollId, index), payrollId);
   },
 
@@ -307,6 +315,7 @@ export const payday = {
   },
 
   claim: async (w: BrowserWallet): Promise<string> => {
+    await sameAccount(w);
     const c = contractFor(w);
     const [mine] = await c.potsForPayee(await w.getChangeAddress());
     if (!mine) throw new Error("This wallet isn't on a payroll.");
@@ -325,13 +334,22 @@ export const payday = {
    * newest first. Your payrolls when signed in with one; else every payroll
    * (public receipts anyone can check).
    */
-  history: async (w: BrowserWallet | null): Promise<Activity[]> => {
-    if (demoMode) return EXAMPLE_HISTORY;
-    if (!record) return [];
-    let list: { id: string; name: string; token: Token }[] = [];
-    if (w) list = await payday.myPayrolls(w);
-    if (list.length === 0) list = (await contractFor(null).pots()).map((p) => toPayroll(p, false)).map((p) => ({ ...p, name: potNames()[p.id] ?? "A payroll" }));
-    const all = (await Promise.all(list.slice(0, 10).map((p) => payrollActivity((path) => chainGet(path), p, nameFor)))).flat();
-    return all.sort((a, b) => b.time - a.time);
+  /**
+   * Payment history. An approver sees every payroll they approve for; a team
+   * member who approves none sees only their own pay; signed out, nothing
+   * (other teams' payments are public on chain, but not this screen's business).
+   */
+  history: async (w: BrowserWallet | null): Promise<{ items: Activity[]; scope: "team" | "mine" | "none" }> => {
+    if (demoMode) return { items: EXAMPLE_HISTORY, scope: "team" };
+    if (!record || !w) return { items: [], scope: "none" };
+    const read = (list: { id: string; name: string; token: Token }[]) =>
+      Promise.all(list.slice(0, 10).map((p) => payrollActivity((path) => chainGet(path), p, nameFor))).then((x) => x.flat().sort((a, b) => b.time - a.time));
+    const team = await payday.myPayrolls(w);
+    if (team.length > 0) return { items: await read(team), scope: "team" };
+    const me = await myKeyHash(w);
+    const paid = await contractFor(w).potsForPayee(await w.getChangeAddress());
+    const list = [...new Map(paid.map(({ pot }) => [pot.id, { ...toPayroll(pot, false), name: potNames()[pot.id] ?? "Your team's payroll" }])).values()];
+    const mine = (await read(list)).filter((a) => a.member !== null && keyHashOf(a.member) === me);
+    return { items: mine, scope: "mine" };
   },
 };

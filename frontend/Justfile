@@ -27,11 +27,24 @@ test: _install
     @npm run --silent test
     @just -f {{justfile()}} test-built
 
-# Build, serve dist/ on 127.0.0.1:4179 and load it in headless Chromium: fails on
-# any console error or an empty page (the dev server can work while the build is broken).
+# Fails on any console error or an empty page (the dev server can work while the build is broken).
+# Build, serve dist/ on 127.0.0.1:4179 and load it in headless Chromium.
 test-built: build
     @npx playwright install --only-shell chromium >/dev/null
     @npx playwright test
+
+# Needs a running devnet (just -f ../devnet/Justfile dev). Builds the app for it and
+# drives it in headless Chromium with throwaway keys and a stand-in wallet.
+# Bot walk-through plus chaos pass, real transactions on a local Yaci devnet.
+test-devnet: _install
+    @npx playwright install --only-shell chromium >/dev/null
+    @BOT_REQUIRE_DEVNET=1 npx playwright test -c playwright.devnet.config.ts bot-walkthrough bot-chaos
+
+# BOT_RUNS=3,7 or BOT_RUNS=1-5 runs only some.
+# The 30 varied bot runs on a local devnet (about an hour).
+test-scenarios: _install
+    @npx playwright install --only-shell chromium >/dev/null
+    @BOT_REQUIRE_DEVNET=1 npx playwright test -c playwright.devnet.config.ts bot-scenarios
 
 clean:
     @rm -rf node_modules dist

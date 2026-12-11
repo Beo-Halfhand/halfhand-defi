@@ -7,12 +7,12 @@ import { useEffect, useState } from "react";
 import type { Connected } from "../App";
 import { DateField } from "../DateField";
 import { addDays, ADDED_LATER_NOTE, earliestStart, earnedSoFar, localDate, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
-import { isPreprodAddress } from "../lib/format";
+import { isMainnetAddress, isPreprodAddress, MAINNET_ADDRESS_TEXT } from "../lib/format";
 import { download, topUpReminders } from "../lib/ics";
 import { faucetStatus, getTestDollars } from "../lib/faucet";
 import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
 import { displayName, rememberName, shortAddress } from "../lib/people";
-import { checklist, coversDays, owedNowWithFee, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
+import { checklist, coversDays, fundingPicks, needToCollect, owedWithFee, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
 import { actionToken, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { refreshAll } from "../lib/sync";
@@ -24,6 +24,11 @@ const DAY = 86_400_000;
 const monthDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
 const planPeople = (p: Payroll): PlanPerson[] => p.people.map((x) => ({ name: x.name, address: x.address, amount: x.amount, periodMs: x.periodMs, start: x.start, end: x.end, owed: x.owed }));
+/** Base units → "1234.56" for an input (rounded up to the cent, so a pick always covers). */
+const plainUnits = (units: bigint, token: Token) => {
+  const cents = (units + 9_999n) / 10_000n; // 6 decimals → cents, rounded up
+  return token.dollars ? `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}` : `${(units + 999_999n) / 1_000_000n}`;
+};
 const appUrl = () => `${location.origin}${location.pathname}`;
 
 function goTo(id: string) {
@@ -53,13 +58,17 @@ function HowItWorks() {
   return (
     <details className="card how" open={open}>
       <summary>How PayDay works</summary>
+      <p className="how-lead">
+        PayDay runs payroll for small teams, in digital dollars. You add funds to your payroll balance; on payday each team member collects their own pay into
+        their wallet.
+      </p>
       <ol>
         <li><strong>Your wallet is your sign-in.</strong> No email or password: Lace or Eternl asks you before anything is sent.</li>
-        <li><strong>Money sits in the payroll balance.</strong> Your team adds funds; nobody's pay is sent until it's earned.</li>
-        <li><strong>Team members collect their own pay</strong> from their wallet, any time after payday.</li>
-        <li><strong>PayDay's fee is 0.5%</strong> of each payment, taken from the payroll balance when pay is collected.</li>
-        <li><strong>Every payment is public on chain,</strong> with its own receipt anyone can check.</li>
-        <li><strong>Nobody can move money out without the approvers.</strong> Team members can only collect pay they've earned.</li>
+        <li><strong>The money stays in your payroll balance, not with PayDay.</strong> It sits on Cardano, and only your approvers can move it out.</li>
+        <li><strong>Team members collect their own pay</strong> from their wallet, any time after payday. They can only collect pay they've earned.</li>
+        <li><strong>What it costs: PayDay's fee is 0.5%</strong> of each payment, from the payroll balance. Each action also has a small network fee in ADA, paid by the wallet that signs it.</li>
+        <li><strong>Every payment is public on chain,</strong> with its own receipt anyone can check. Export it all for your books from Payment history.</li>
+        <li><strong>Mistakes can't be undone on chain,</strong> so PayDay shows you who, how much and where before you sign. Check new wallet addresses with the person.</li>
       </ol>
     </details>
   );
@@ -104,7 +113,7 @@ function rowErrors(r: Row, token: Token, rows: Row[]) {
   return {
     name: r.name.trim() ? null : "Who are you paying?",
     address: !isPreprodAddress(address)
-      ? "Paste their wallet address. Ask them for it; it starts with addr_test1."
+      ? isMainnetAddress(address) ? MAINNET_ADDRESS_TEXT : "Paste their wallet address. Ask them for it; it starts with addr_test1."
       : rows.some((o) => o.key !== r.key && o.address.trim() === address && o.key < r.key)
         ? "This wallet is already on the list."
         : null,
@@ -180,7 +189,6 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
   useEffect(() => {
     if (conn) setApprovers((a) => (a.trim() ? a : conn.address));
   }, [conn?.address]);
-  const [needed, setNeeded] = useState("1");
   const [touched, setTouched] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const { blocked, label, run, result } = useAction("Payroll created.");
@@ -193,15 +201,14 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
 
   const list = approvers.split(/[\s,]+/).filter(Boolean);
   const bad = list.find((a) => !isPreprodAddress(a));
-  const n = Number(needed);
+  const n = 1; // the app signs with one wallet for now (see the line under Approvers)
   const max = Math.max(list.length, 1);
   const errors = {
     name: name.trim() ? null : "Give your payroll a name, like your team or company.",
-    approvers: list.length === 0 ? "Add at least one approver (you can add yourself)." : bad ? "One of these isn't a wallet address on the test network. They start with addr_test1." : null,
-    needed: Number.isInteger(n) && n >= 1 && n <= max ? null : `Pick a number from 1 to ${max}.`,
+    approvers: list.length === 0 ? "Add at least one approver (you can add yourself)." : bad ? (isMainnetAddress(bad) ? MAINNET_ADDRESS_TEXT : "One of these isn't a wallet address on the test network. They start with addr_test1.") : null,
   };
   const peopleOk = rows.every((r) => rowValid(r, token, rows));
-  const valid = !errors.name && !errors.approvers && !errors.needed && peopleOk;
+  const valid = !errors.name && !errors.approvers && peopleOk;
   const people = peopleOk ? rows.map((r) => toPerson(r, token)) : [];
   const owedNow = totalEarnedSoFar(people);
 
@@ -257,9 +264,10 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
             + Add me
           </button>
         )}
-        <Field label={`Approvals needed (of ${list.length || 1})`} hint={`How many approvers must OK a change ("${Math.min(Math.max(n || 1, 1), max)} of ${max} approve changes"). The app signs with one wallet for now, so keep it at 1 here.`} error={touched ? errors.needed : null}>
-          <input className="input-short" inputMode="numeric" value={needed} onChange={(e) => setNeeded(e.target.value)} />
-        </Field>
+        <p className="field-hint" data-testid="approvals-line">
+          <strong>1 of {max} approve changes:</strong> any one approver can add or stop team members and move money out. Needing two or more signatures is coming;
+          the contract already supports it.
+        </p>
         <div className="field">
           <span className="field-label">Team members</span>
           <p className="muted small" style={{ margin: 0 }}>
@@ -300,7 +308,7 @@ function Strip({ payroll, feeBps, now }: { payroll: Payroll; feeBps: number; now
   const people = planPeople(payroll);
   const next = upcoming(people, payroll.balance, feeBps, now, 1)[0];
   const list: Todo[] = todos(people, payroll.balance, feeBps, now, (a) => money(a, payroll.token));
-  const short = next ? !next.covered : owedNowWithFee(people, feeBps) > payroll.balance;
+  const short = next ? !next.covered : readyNowNeed(people, feeBps) > payroll.balance;
   return (
     <section className={`strip ${short ? "strip-short" : ""}`} data-testid="strip">
       <div className="strip-main">
@@ -400,7 +408,10 @@ function Upcoming({ payroll, feeBps, now }: { payroll: Payroll; feeBps: number; 
             </tbody>
           </table>
           <p className="muted small" style={{ margin: "8px 0 0" }}>
-            Due is pay plus PayDay's {pct(feeBps)} fee. The balance first keeps what's ready to collect now ({money(owedNowWithFee(people, feeBps), t)} with fees).
+            Due is pay plus PayDay's {pct(feeBps)} fee. The balance first keeps what's ready to collect now ({money(owedWithFee(people, feeBps), t)} with fees)
+            {readyNowNeed(people, feeBps) > owedWithFee(people, feeBps)
+              ? `, plus ${money(readyNowNeed(people, feeBps) - owedWithFee(people, feeBps), t)} held back until the people listed first collect: the payroll keeps their pay at PayDay's highest possible fee (5%), so a fee change can never leave them short.`
+              : "."}
           </p>
         </>
       )}
@@ -410,23 +421,23 @@ function Upcoming({ payroll, feeBps, now }: { payroll: Payroll; feeBps: number; 
 
 function statusOf(p: Person, payroll: Payroll, feeBps: number, now: number): { tone: "green" | "amber" | "blue" | "grey"; text: string } {
   if (p.end !== undefined) return { tone: "grey", text: p.end <= now ? "Pay stopped" : "Stopping" };
-  if (p.owed > 0n && owedNowWithFee(planPeople(payroll), feeBps) > payroll.balance) return { tone: "amber", text: "Waiting for funds" };
+  if (p.owed > 0n && needToCollect(planPeople(payroll), p.index, feeBps) > payroll.balance) return { tone: "amber", text: "Waiting for funds" };
   if (p.owed > 0n) return { tone: "blue", text: "Ready to collect" };
   return { tone: "green", text: "Active" };
 }
 
 function MemberRow({ p, payroll, conn, feeBps, now, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; feeBps: number; now: number; onChange: () => void }) {
-  const { blocked, label, run, result, hasResult } = useAction(p.end === undefined ? "Pay stopped." : "Removed.");
+  const { blocked, label, run, result, hasResult } = useAction();
   const stopped = p.end !== undefined;
   const removable = stopped && p.end! <= now - 30_000 && p.owed === 0n;
   const status = statusOf(p, payroll, feeBps, now);
-  const act = (fn: (w: Connected["wallet"]) => Promise<string>) =>
+  const act = (fn: (w: Connected["wallet"]) => Promise<string>, done: string) =>
     run(async () => {
       if (!conn) throw new Error(needWallet);
       const hash = await fn(conn.wallet);
       onChange();
       return hash;
-    });
+    }, done);
   return (
     <>
       <tr>
@@ -449,12 +460,12 @@ function MemberRow({ p, payroll, conn, feeBps, now, onChange }: { p: Person; pay
         <td data-label="Status"><Chip tone={status.tone}>{status.text}</Chip></td>
         <td className="actions-cell">
           {!stopped && (
-            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded), `Pay stopped for ${displayName(p.address, p.name)}. They can still collect what they earned.`)}>
               {label("Stop pay")}
             </button>
           )}
           {removable && (
-            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded), `Removed ${displayName(p.address, p.name)} from the payroll.`)}>
               {label("Remove")}
             </button>
           )}
@@ -529,6 +540,11 @@ function Members({ payroll, conn, feeBps, now, onChange }: { payroll: Payroll; c
           </tbody>
         </table>
       )}
+      {payroll.people.length > 0 && (
+        <p className="muted small" style={{ margin: "8px 0 0" }}>
+          <strong>Stop pay</strong> ends someone's pay from today. They keep what they've earned and can still collect it. Once they have, you can remove them.
+        </p>
+      )}
       {/* Someone else's payroll: every approver stays in view (they can move its money). Yours folds away. */}
       {payroll.mine ? (
         <details className="details" style={{ marginTop: 10 }}>
@@ -555,7 +571,7 @@ function AddMember({ conn, token, payroll, feeBps, onChange }: { conn: Connected
   const startMs = start ? dayStart(start) : NaN;
   const errors = {
     name: name.trim() ? null : "Who are you paying?",
-    address: isPreprodAddress(address) ? null : "Paste their wallet address. Ask them for it; it starts with addr_test1.",
+    address: isPreprodAddress(address) ? null : isMainnetAddress(address) ? MAINNET_ADDRESS_TEXT : "Paste their wallet address. Ask them for it; it starts with addr_test1.",
     amount: value ? null : token.dollars ? "Enter an amount, like 1,200 or 62.50." : "Enter an amount in ADA, like 250.",
     start: start && start >= today() ? null : "Pick today or a later date.",
   };
@@ -617,7 +633,9 @@ function AddMember({ conn, token, payroll, feeBps, onChange }: { conn: Connected
         </div>
         {value !== null && Number.isFinite(first) && (
           <p className="review">
-            Review before you sign: pay <strong>{who}</strong> <strong>{money(value, token)}</strong> {cadence(first, ms)}, first payday {dayLabel(first)}. Your wallet asks you to sign; nothing is sent until you do.
+            Review before you sign: pay <strong>{who}</strong> <strong>{money(value, token)}</strong> {cadence(first, ms)}, first payday {dayLabel(first)}, to the wallet{" "}
+            <span className="mono nowrap" title={address.trim()}>{isPreprodAddress(address) ? shortAddress(address.trim()) : "…"}</span>. Check that address with {who}: pay sent
+            to the wrong wallet can't be taken back. Your wallet asks you to sign; nothing is sent until you do.
           </p>
         )}
         {under30 && (
@@ -641,7 +659,9 @@ function AddFunds({ conn, payroll, token, feeBps, onChange }: { conn: Connected 
   const blocked = payroll ? fundBlocked(payroll, confirmed) : null;
   const now = Date.now();
   const firstShort = payroll ? upcoming(planPeople(payroll), payroll.balance, feeBps, now, 12).find((u) => !u.covered) : undefined;
-  const owedNow = payroll ? owedNowWithFee(planPeople(payroll), feeBps) : 0n;
+  const owedNow = payroll ? readyNowNeed(planPeople(payroll), feeBps) : 0n;
+  // "How much is enough?" Each pick fills the amount; the fee is included.
+  const picks = payroll ? fundingPicks(planPeople(payroll), payroll.balance, feeBps, now) : [];
 
   return (
     <section className="card" id="add-funds">
@@ -657,6 +677,16 @@ function AddFunds({ conn, payroll, token, feeBps, onChange }: { conn: Connected 
         </p>
       ) : (
         <p className="muted small">Add money so your team can collect their pay.</p>
+      )}
+      {picks.length > 0 && (
+        <div className="picks" aria-label="How much to add">
+          <span className="muted small">Add enough for:</span>
+          {picks.map((k) => (
+            <button key={k.id} type="button" className="todo" onClick={() => setAmount(plainUnits(k.amount, token))}>
+              {k.label}: {money(k.amount, token)}
+            </button>
+          ))}
+        </div>
       )}
       <form
         className="inline-form"

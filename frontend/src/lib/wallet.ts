@@ -73,3 +73,28 @@ export async function walletBalance(
   const all = (await Promise.all(addresses.map(fetchAt))).flat();
   return sumBalance(all, dollarUnit);
 }
+
+/** The account each connected wallet showed when the person connected it. */
+const connectedAs = new WeakMap<object, string>();
+export function rememberAccount(wallet: object, address: string) {
+  connectedAs.set(wallet, address);
+}
+
+/**
+ * Lace and others can switch accounts without telling the site. Before any money
+ * action, check the wallet still signs as the account the app shows; if not,
+ * stop before anything is built or signed (otherwise it builds from the
+ * other account's coins and fails with a raw "are missing" error).
+ */
+export async function sameAccount(wallet: { getChangeAddress: () => Promise<string> }): Promise<void> {
+  const shown = connectedAs.get(wallet);
+  if (shown === undefined) return;
+  const now = await wallet.getChangeAddress();
+  if (now !== shown)
+    throw Object.assign(
+      new Error(
+        `Your wallet switched accounts since you connected (it now signs as ${now.slice(0, 12)}…${now.slice(-4)}). Nothing was sent. Disconnect, then connect again with the account you want.`,
+      ),
+      { code: "ACCOUNT_SWITCHED" },
+    );
+}

@@ -10,6 +10,8 @@ const PORT = 4179;
 export default defineConfig({
   testDir: "e2e",
   testMatch: "*.e2e.ts",
+  // The bot walk-through needs a local devnet: playwright.devnet.config.ts.
+  testIgnore: "bot-*.e2e.ts",
   fullyParallel: false,
   workers: 1,
   retries: 0,

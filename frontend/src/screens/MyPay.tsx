@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
-import { claimCostText } from "../lib/claimText";
+import { claimCostText, lowAdaText } from "../lib/claimText";
 import { plainError } from "../lib/errors";
 import { download, memberPaydays } from "../lib/ics";
 import { demoMode, payday, type MyPay } from "../lib/payday";
@@ -12,7 +12,7 @@ import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
 import { CopyButton, Notice, SwitchAccountsHelp, Tile, useAction } from "../ui";
 
-export default function MyPayScreen({ conn }: { conn: Connected | null }) {
+export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected | null; lovelace?: bigint | null }) {
   const [pay, setPay] = useState<MyPay | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -90,6 +90,9 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
           </div>
           {pay.waitingForFunds && (
             <Notice tone="warn">Part of your pay is waiting for your team to add funds. You can collect what's ready now, and the rest once they do.</Notice>
+          )}
+          {pay.ready > 0n && !demoMode && lowAdaText(lovelace, pay.feeAda) && (
+            <Notice tone="warn">{lowAdaText(lovelace, pay.feeAda)}</Notice>
           )}
           {pay.ready > 0n && (
             <p className="muted small" style={{ marginTop: 12 }}>

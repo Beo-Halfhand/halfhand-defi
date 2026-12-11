@@ -70,6 +70,6 @@ describe("back pay when a payroll is set up", () => {
   });
 
   it("says plainly why people added later start from today", () => {
-    expect(ADDED_LATER_NOTE).toBe("People added later start from today, so nobody can cut ahead of pay already owed.");
+    expect(ADDED_LATER_NOTE).toBe("People added later start today or later (back pay is only for people listed at setup), so pay already owed to others comes first.");
   });
 });

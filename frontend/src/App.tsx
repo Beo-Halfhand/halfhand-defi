@@ -9,7 +9,7 @@ import { defaultPayrollId } from "./lib/payrolls";
 import { shortAddress } from "./lib/people";
 import { useSync, type Outcome } from "./lib/sync";
 import { money, tokenById } from "./lib/tokens";
-import { checkPreprod, INSTALL_LINKS, installedWallets, type Balance, type WalletInfo } from "./lib/wallet";
+import { checkPreprod, INSTALL_LINKS, installedWallets, rememberAccount, type Balance, type WalletInfo } from "./lib/wallet";
 import History from "./screens/PaymentHistory";
 import MyPayScreen from "./screens/MyPay";
 import PayrollScreen from "./screens/Payroll";
@@ -116,6 +116,7 @@ export default function App() {
         return;
       }
       const address = await wallet.getChangeAddress();
+      rememberAccount(wallet, address);
       setConn({ wallet, name: w.name, address });
     } catch (e) {
       setError(plainError(e));
@@ -145,7 +146,7 @@ export default function App() {
                 </span>
               </div>
             )}
-            <span className="badge" title="Cardano Preprod test network. Test money only.">Test mode</span>
+            <span className="badge" title={__PAYDAY_DEVNET__ ? "A local test chain on this machine. Test money only." : "Cardano Preprod test network. Test money only."}>{__PAYDAY_DEVNET__ ? "Local devnet" : "Test mode"}</span>
           </div>
         </div>
       </header>
@@ -245,13 +246,13 @@ export default function App() {
         </nav>
 
         {tab === "payroll" && <PayrollScreen conn={conn} list={list} openId={openId} setOpenId={setOpenId} loadErr={loadErr} reload={reload} />}
-        {tab === "pay" && <MyPayScreen conn={conn} />}
+        {tab === "pay" && <MyPayScreen conn={conn} lovelace={balance?.lovelace ?? null} />}
         {tab === "history" && <History conn={conn} />}
       </main>
 
       <footer className="foot muted small">
         <strong>Built on Cardano</strong>
-        <span>Test mode on the Cardano Preprod network. No real money moves.</span>
+        <span>{__PAYDAY_DEVNET__ ? "A local test chain on this machine. No real money moves." : "Test mode on the Cardano Preprod network. No real money moves."}</span>
       </footer>
     </div>
   );

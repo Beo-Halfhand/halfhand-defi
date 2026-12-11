@@ -1,3 +1,4 @@
+import { money, tokenById } from "./tokens";
 // Turn whatever a wallet, the provider or Mesh throws into one plain sentence.
 // CIP-30 wallets reject with { code, info }; providers with HTTP statuses;
 // Mesh with Error messages. People should never see a stack trace or "[object Object]".
@@ -73,12 +74,38 @@ export const SCRIPT_FAILED_TEXT =
   "Your wallet's safety deposit (collateral) was used to cover the failed check, as the network does for a refused contract. " +
   "Refresh the page before you try again.";
 
+/** Mesh found too little in the wallet (TxBuildError INSUFFICIENT_FUNDS): say what, and how much. */
+function notEnough(err: unknown): string {
+  const d = (err as { details?: { unit?: string; missing?: bigint | number | string; available?: bigint | number | string } })?.details ?? {};
+  const units = (v: unknown) => {
+    try {
+      return BigInt(v as bigint);
+    } catch {
+      return null;
+    }
+  };
+  const missing = units(d.missing);
+  const available = units(d.available);
+  if (d.unit === "lovelace") {
+    const more = missing === null ? "" : ` About ${(Math.ceil(Number(missing) / 100_000) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 })} ADA more is needed.`;
+    return `Your wallet doesn't have enough ADA for this: every transaction pays a small network fee in ADA, and some ADA travels with each payment.${more} Nothing was sent.`;
+  }
+  if (d.unit && d.unit === tokenById("usdcx").unit) {
+    const t = tokenById("usdcx");
+    const has = available === null ? "" : ` It has ${money(available, t)}`;
+    const short = missing === null ? "" : `${has ? "; " : " "}${money(missing, t)} more is needed`;
+    return `Your wallet doesn't have enough dollars for this.${has}${short}. Nothing was sent.`;
+  }
+  return "Your wallet doesn't have enough of this currency for that. Nothing was sent.";
+}
+
 export function plainError(err: unknown): string {
   const refusal = ledgerRefusal(err);
   if (refusal) return refusal;
   const code = (err as { code?: unknown })?.code;
   if (typeof code === "string" && UNCLEAR[code]) return UNCLEAR[code];
   if (code === "SCRIPT_FAILED") return SCRIPT_FAILED_TEXT;
+  if (code === "INSUFFICIENT_FUNDS") return notEnough(err);
   const e = err as { code?: number; info?: string; message?: string; status?: number; response?: { status?: number; data?: unknown } };
   const text = String(e?.info ?? e?.message ?? (typeof err === "string" ? err : "")).trim();
   const lower = text.toLowerCase();
@@ -88,6 +115,7 @@ export function plainError(err: unknown): string {
   if (e?.code === -3 || e?.code === 2 || /user (declined|rejected|canceled|cancelled)|declined|rejected by user/.test(lower))
     return "You cancelled the request in your wallet. Nothing was sent.";
   if (e?.code === -2) return "The wallet couldn't process that request. Open the wallet, check it's unlocked, and try again.";
+  if ((err as { code?: unknown })?.code === "ACCOUNT_SWITCHED") return text;
   if (e?.code === -4 || /account changed/.test(lower))
     return "The wallet switched accounts. Reconnect to continue.";
 

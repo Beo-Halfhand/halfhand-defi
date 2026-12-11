@@ -23,7 +23,16 @@ for (const path of [resolve(__dirname, "../.env"), resolve(__dirname, ".env.loca
   if (existsSync(path)) loadDotenv({ path, override: false });
 }
 
-const chosen = chooseProvider(process.env);
+// PAYDAY_TARGET=devnet builds the app for the bot walk-through on a local Yaci
+// devnet (e2e/bot-walkthrough): the deployment, test dollar and slot clock come
+// from PAYDAY_DEVNET_FILE (written by e2e/devnet-setup.ts), and there is no
+// /chain proxy at all, so a devnet build can never reach preprod. The bot
+// answers /chain itself. Anything else is the normal preprod build.
+const devnetTarget = (process.env.PAYDAY_TARGET ?? "").trim() === "devnet";
+type DevnetFile = { record: unknown; dollarUnit: string; network: { systemStart: number; slotLengthMs: number; epochLength: number; magic: number } };
+const devnet: DevnetFile | null = devnetTarget ? JSON.parse(readFileSync(String(process.env.PAYDAY_DEVNET_FILE), "utf-8")) : null;
+
+const chosen = devnetTarget ? { source: "none" as const, key: "" } : chooseProvider(process.env);
 
 function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
   const to = proxyTarget(chosen);
@@ -51,23 +60,26 @@ const appHost = (process.env.PAYDAY_APP_HOST ?? "").trim().replace(/\.$/, "");
 const allowedHosts = appHost ? [appHost] : undefined;
 
 // One line at start-up naming the provider, never the key.
-console.log(`chain: preprod via ${source === "demeter" ? "Demeter" : source === "blockfrost" ? "Blockfrost" : "nothing yet (set a provider key in ../.env)"}`);
+if (devnetTarget) console.log("chain: local devnet build (no /chain proxy; the bot answers it)");
+else console.log(`chain: preprod via ${source === "demeter" ? "Demeter" : source === "blockfrost" ? "Blockfrost" : "nothing yet (set a provider key in ../.env)"}`);
 
 // Payday's preprod launch record, written by the deploy component
 // (deployments/preprod.json), and the demo's test dollar (preprod.pdusd.json).
 // Public facts only. Absent until launch: the app then says payments are off.
 const readJson = (p: string) => (existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) : null);
-const record = readJson(resolve(__dirname, "../deployments/preprod.json"));
-const pdusd = readJson(resolve(__dirname, "../deployments/preprod.pdusd.json"));
+const record = devnet ? devnet.record : readJson(resolve(__dirname, "../deployments/preprod.json"));
+const pdusd = devnet ? null : readJson(resolve(__dirname, "../deployments/preprod.pdusd.json"));
 // USDCX_UNIT in .env wins; else the test dollar we minted.
-const dollarUnit = (process.env.USDCX_UNIT ?? "").trim() || (pdusd?.unit ?? "");
-const dollarIsTest = !!pdusd && dollarUnit === pdusd.unit;
+const dollarUnit = devnet ? devnet.dollarUnit : (process.env.USDCX_UNIT ?? "").trim() || (pdusd?.unit ?? "");
+const dollarIsTest = devnet ? true : !!pdusd && dollarUnit === pdusd.unit;
 
 export default defineConfig({
-  plugins: [faucetPlugin(pdusd, resolve(__dirname, "..")), react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],
+  plugins: [...(devnet ? [] : [faucetPlugin(pdusd, resolve(__dirname, ".."))]), react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],
   define: {
     // Which provider is configured (a name, never the key).
-    __CHAIN_SOURCE__: JSON.stringify(source),
+    __CHAIN_SOURCE__: JSON.stringify(devnet ? "devnet" : source),
+    // A devnet's slot clock and network magic (null on preprod).
+    __PAYDAY_DEVNET__: JSON.stringify(devnet ? devnet.network : null),
     // The Preprod USDCx asset (policy id + hex name). Public, not a secret.
     __USDCX_UNIT__: JSON.stringify(dollarUnit),
     __DOLLAR_IS_TEST__: JSON.stringify(dollarIsTest),

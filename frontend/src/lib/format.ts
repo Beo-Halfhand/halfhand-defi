@@ -23,3 +23,6 @@ export const short = (s: string, head = 10, tail = 6) =>
   s.length <= head + tail + 1 ? s : `${s.slice(0, head)}…${s.slice(-tail)}`;
 
 export const isPreprodAddress = (a: string) => /^addr_test1[02-9ac-hj-np-z]{50,}$/.test(a.trim());
+/** A real-money (mainnet) address: this test version can't pay it. */
+export const isMainnetAddress = (a: string) => /^addr1[02-9ac-hj-np-z]{50,}$/.test(a.trim());
+export const MAINNET_ADDRESS_TEXT = "That's a real-money (mainnet) address. This test version pays test-network addresses only: ask for their Preprod address (it starts with addr_test1).";

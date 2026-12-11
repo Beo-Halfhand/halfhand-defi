@@ -103,3 +103,29 @@ describe("errors: the real node's answer to the 12-10 deposit shape (Yaci devnet
     expect(m).not.toMatch(/Ledger: .*UtxowFailure/);
   });
 });
+
+describe("not enough in the wallet (not Mesh's raw 'are missing' error)", () => {
+  const short = (unit: string, missing: bigint, available: bigint) =>
+    Object.assign(new Error(`${missing} of ${unit} are missing: the transaction takes ${missing + available}, and ${available} are available`), {
+      code: "INSUFFICIENT_FUNDS",
+      details: { unit, missing, required: missing + available, available },
+    });
+  it("ADA: plain words, roughly how much more", () => {
+    const t = plainError(short("lovelace", 3_210_000n, 2_000_000n));
+    expect(t).toBe(
+      "Your wallet doesn't have enough ADA for this: every transaction pays a small network fee in ADA, and some ADA travels with each payment. About 3.3 ADA more is needed. Nothing was sent.",
+    );
+  });
+  it("another currency: no raw unit ids or base units", () => {
+    const t = plainError(short("abcd".repeat(14) + "7064555344", 10_000_000n, 1_000_000_000n));
+    expect(t).toMatch(/^Your wallet doesn't have enough/);
+    expect(t).not.toMatch(/abcd|missing|1000000000/);
+  });
+});
+
+describe("the wallet switched accounts behind the app's back", () => {
+  it("passes the check's own sentence through", () => {
+    const e = Object.assign(new Error("Your wallet switched accounts since you connected (it now signs as addr_test1qq…abcd). Nothing was sent."), { code: "ACCOUNT_SWITCHED" });
+    expect(plainError(e)).toBe(e.message);
+  });
+});

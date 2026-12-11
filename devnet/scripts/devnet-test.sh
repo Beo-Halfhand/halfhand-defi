@@ -258,3 +258,10 @@ if [ -f "../deploy/Justfile" ]; then
   INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
     just -f "../deploy/Justfile" test-devnet
 fi
+
+# The app itself, driven through its screens by a bot on this devnet.
+if [ -f "../frontend/Justfile" ]; then
+  echo "Running the PayDay app bot walk-through against the devnet ..."
+  INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    just -f "../frontend/Justfile" test-devnet
+fi

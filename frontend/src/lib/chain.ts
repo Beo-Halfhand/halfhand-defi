@@ -13,8 +13,8 @@ export async function chainGet<T = unknown>(path: string): Promise<T | null> {
   return (await res.json()) as T;
 }
 
-/** Confirm the proxy really points at preprod (network magic 1). */
+/** Confirm the proxy really points at preprod (network magic 1), or, in a devnet build, at that devnet. */
 export async function providerIsPreprod(): Promise<boolean> {
   const genesis = await chainGet<{ network_magic?: number }>("genesis");
-  return genesis?.network_magic === 1;
+  return genesis?.network_magic === (__PAYDAY_DEVNET__?.magic ?? 1);
 }

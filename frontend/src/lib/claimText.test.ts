@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { adaText, claimCostText } from "./claimText";
+import { adaText, adaToCollect, claimCostText, lowAdaText } from "./claimText";
 
 describe("what a claim costs the payee", () => {
   it("says plainly that ADA from the payee's wallet goes to the fee address with a token fee", () => {
@@ -34,5 +34,21 @@ describe("what a claim costs the payee", () => {
     expect(adaText(1_038_710n)).toBe("1.04");
     expect(adaText(1_200_000n)).toBe("1.2");
     expect(adaText(1_000_000n)).toBe("1.0");
+  });
+});
+
+describe("lowAdaText (a wallet with too little ADA is told before it presses Collect)", () => {
+  it("says how much is needed and what the wallet has", () => {
+    const t = lowAdaText(2_000_000n, 1_180_000n);
+    expect(t).toContain("Collecting needs about 9 ADA in this wallet, and it has 2 ADA.");
+    expect(t).toContain("collateral");
+  });
+  it("says nothing when there's enough, or the balance isn't known yet", () => {
+    expect(lowAdaText(adaToCollect(1_180_000n), 1_180_000n)).toBeNull();
+    expect(lowAdaText(50_000_000n, 0n)).toBeNull();
+    expect(lowAdaText(null, 1_180_000n)).toBeNull();
+  });
+  it("sizes the payout's ADA without a fee output", () => {
+    expect(adaToCollect(0n)).toBe(7_300_000n);
   });
 });

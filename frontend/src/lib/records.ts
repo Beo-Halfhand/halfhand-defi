@@ -79,3 +79,25 @@ export function yearToDate(items: Activity[], now = Date.now()): { member: strin
   }
   return [...by.values()].sort((a, b) => (b.total > a.total ? 1 : b.total < a.total ? -1 : 0));
 }
+
+// ---- periods (month end, year end) ----
+
+export type Period = "all" | "this-month" | "last-month" | "this-year" | "last-year";
+export const PERIODS: { id: Period; label: string }[] = [
+  { id: "all", label: "All time" },
+  { id: "this-month", label: "This month" },
+  { id: "last-month", label: "Last month" },
+  { id: "this-year", label: "This year" },
+  { id: "last-year", label: "Last year" },
+];
+/** [from, to) in ms, local time: month end and year end for the books. */
+export function periodRange(p: Period, now: Date): [number, number] {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  if (p === "this-month") return [new Date(y, m, 1).getTime(), new Date(y, m + 1, 1).getTime()];
+  if (p === "last-month") return [new Date(y, m - 1, 1).getTime(), new Date(y, m, 1).getTime()];
+  if (p === "this-year") return [new Date(y, 0, 1).getTime(), new Date(y + 1, 0, 1).getTime()];
+  if (p === "last-year") return [new Date(y - 1, 0, 1).getTime(), new Date(y, 0, 1).getTime()];
+  return [-Infinity, Infinity];
+}
+
