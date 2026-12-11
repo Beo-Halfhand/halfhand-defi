@@ -5,9 +5,9 @@
 // settings key fixes it, with at least a day's notice (SECURITY.md). Every
 // settings datum this repo writes goes through this check first.
 //
-// This file is copied byte for byte into off-chain/src/payday/feeAddress.ts
-// (components share no code; a test there checks the copy). Change it here,
-// then copy it there.
+// The source is deploy/src/feeAddress.ts; off-chain/src/payday/feeAddress.ts
+// is a byte-for-byte copy (components share no code; a test in off-chain
+// checks the copy). Change the deploy file, then copy it over.
 
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 

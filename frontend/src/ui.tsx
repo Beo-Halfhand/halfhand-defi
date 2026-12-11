@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 
 import { plainError } from "./lib/errors";
 import { short, txUrl } from "./lib/format";
-import { useSync } from "./lib/sync";
+import { endWork, startWork, useSync } from "./lib/sync";
 
 export function Notice({ tone, children }: { tone: "error" | "info" | "ok" | "warn"; children: ReactNode }) {
   return (
@@ -47,7 +47,7 @@ export function Details({ rows, txHash }: { rows: [string, string][]; txHash?: s
 
 /** Run an async action with a busy flag and a plain-words result line. */
 export function useAction(doneText = "Done.") {
-  const { pending, unsure } = useSync();
+  const { pending, unsure, working } = useSync();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tx, setTx] = useState<string | null>(null);
@@ -56,6 +56,8 @@ export function useAction(doneText = "Done.") {
   // the row has an end date, and a label picked from it would read "Removed.").
   const [done, setDone] = useState(doneText);
   async function run(fn: () => Promise<string | void>, text = doneText) {
+    // One money action at a time, app-wide: another card's wallet popup may be open.
+    if (!startWork()) return;
     setBusy(true);
     setError(null);
     setTx(null);
@@ -66,6 +68,7 @@ export function useAction(doneText = "Done.") {
     } catch (e) {
       setError(plainError(e));
     } finally {
+      endWork();
       setBusy(false);
     }
   }
@@ -79,9 +82,10 @@ export function useAction(doneText = "Done.") {
       )}
     </>
   );
-  // Money buttons stay off while any transaction is confirming: the payroll
-  // they'd act on is about to change.
-  const blocked = busy || pending !== null;
+  // Money buttons stay off while any transaction is confirming (the payroll
+  // they'd act on is about to change), and while any money action is being
+  // built or signed, here or on another card.
+  const blocked = busy || pending !== null || working;
   const waiting = unsure ? "Checking the network…" : "Confirming on chain…";
   const label = (idle: string) => (busy ? (pending ? waiting : "Check your wallet…") : pending ? waiting : idle);
   return { busy, blocked, label, run, result, hasResult: error !== null || tx !== null };

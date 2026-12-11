@@ -125,6 +125,16 @@ export function periodRange(p: Period, now: Date): [number, number] {
 
 
 /**
+ * How far back Payment history reads for a period (unix ms), or undefined for
+ * all time: the period's start, or January 1 of this year if that is earlier,
+ * since the screen also shows what each person collected this year.
+ */
+export function readSince(p: Period, now: Date): number | undefined {
+  if (p === "all") return undefined;
+  return Math.min(periodRange(p, now)[0], new Date(now.getFullYear(), 0, 1).getTime());
+}
+
+/**
  * The export's file name, in local time, naming the period it holds:
  * payday-history-2026-11 (a month), payday-history-2026 (a year), or the
  * export day for all time.

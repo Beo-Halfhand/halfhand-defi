@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { classify } from "./activity";
 import { memberPaydays, rrule, topUpReminders } from "./ics";
-import { exportName, periodRange, toCsv, toJson, utcOffset, yearToDate, type Activity } from "./records";
+import { exportName, periodRange, readSince, toCsv, toJson, utcOffset, yearToDate, type Activity } from "./records";
 import type { Token } from "./tokens";
 
 const DAY = 86_400_000;
@@ -99,24 +99,43 @@ describe("periods for month end and year end", () => {
   });
 });
 
-// Outside review M2: a collect at 8 PM on Nov 30 (local) showed under November
-// but its CSV date said Dec 1 (UTC), and a Dec 31 evening export was named for
-// the next year. Dates and names are now local, with the offset in the file.
-describe("exports use the viewer's local time, like the filters (review M2)", () => {
-  it("8 PM on Nov 30 is dated Nov 30 in the CSV and JSON, with its offset", () => {
-    const t = new Date(2026, 10, 30, 20, 0).getTime();
-    const [, row] = toCsv([act({ time: t })]).trim().split("\r\n");
-    expect(row.startsWith(`2026-11-30,20:00,${utcOffset(t)},`)).toBe(true);
-    expect(JSON.parse(toJson([act({ time: t })])).records[0].date).toBe("2026-11-30");
-    // It's in November's filter too.
-    const [from, to] = periodRange("last-month", new Date(2026, 11, 5));
-    expect(t >= from && t < to).toBe(true);
+// A collect at 8 PM on Nov 30 (local) showed under November but its CSV date
+// said Dec 1 (UTC), and a Dec 31 evening export was named for the next year.
+// Dates and names are now local, with the offset in the file. Checked in a
+// zone west of UTC (where the evening is already tomorrow in UTC) and one
+// east of it (where the early morning is still yesterday in UTC).
+describe("exports use the viewer's local time, like the filters", () => {
+  const inZone = (zone: string, fn: () => void) => {
+    const was = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      fn();
+    } finally {
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
+  };
+  it("unit tests run in Los Angeles time (src/test-setup.ts), not the machine's", () => {
+    expect(new Date(Date.UTC(2026, 11, 1, 4)).getDate()).toBe(30); // 4 AM UTC Dec 1 is the evening of Nov 30 there
   });
+  for (const [zone, hour] of [["America/Los_Angeles", 20], ["Asia/Kolkata", 2]] as const)
+    it(`${zone}: ${hour}:00 on Nov 30 is dated Nov 30 in the CSV and JSON, with its offset`, () =>
+      inZone(zone, () => {
+        const t = new Date(2026, 10, 30, hour, 0).getTime();
+        expect(new Date(t).toISOString().slice(0, 10)).not.toBe("2026-11-30"); // the UTC date would be wrong here
+        const [, row] = toCsv([act({ time: t })]).trim().split("\r\n");
+        expect(row.startsWith(`2026-11-30,${String(hour).padStart(2, "0")}:00,`)).toBe(true);
+        expect(row.split(",")[2].replace(/^'/, "")).toBe(utcOffset(t)); // "+05:30" is written as text ('+05:30), not a formula
+        expect(JSON.parse(toJson([act({ time: t })])).records[0].date).toBe("2026-11-30");
+        // It's in November's filter too.
+        const [from, to] = periodRange("last-month", new Date(2026, 11, 5));
+        expect(t >= from && t < to).toBe(true);
+      }));
   it("the offset reads like -08:00 / +05:30 and matches the moment", () => {
     for (const t of [new Date(2026, 0, 15).getTime(), new Date(2026, 6, 15).getTime()]) {
       expect(utcOffset(t)).toMatch(/^[+-]\d\d:\d\d$/);
       const [h, m] = utcOffset(t).slice(1).split(":").map(Number);
-      expect((utcOffset(t)[0] === "-" ? -1 : 1) * (h * 60 + m)).toBe(-new Date(t).getTimezoneOffset());
+      expect((utcOffset(t)[0] === "-" ? -1 : 1) * (h * 60 + m) === -new Date(t).getTimezoneOffset()).toBe(true); // === : 0 and -0 alike (UTC)
     }
   });
   it("file names name the period in local time: a Dec 31 evening export of this year is 2026", () => {
@@ -126,5 +145,21 @@ describe("exports use the viewer's local time, like the filters (review M2)", ()
     expect(exportName("this-month", eve)).toBe("payday-history-2026-12");
     expect(exportName("last-month", new Date(2026, 0, 2, 23, 30))).toBe("payday-history-2025-12");
     expect(exportName("all", eve)).toBe("payday-history-2026-12-31");
+  });
+});
+
+// History reads only as far back as the screen needs: the period's start, or
+// January 1 if earlier (the screen also shows what each person collected this year).
+describe("readSince: how far back Payment history reads", () => {
+  const mid = new Date(2026, 6, 15, 10); // Jul 15, 2026, local
+  const jan = new Date(2026, 0, 2, 9); // Jan 2, 2026, local
+  it("all time reads everything", () => expect(readSince("all", mid)).toBeUndefined());
+  it("this month and this year read from January 1 (the year's totals)", () => {
+    expect(readSince("this-month", mid)).toBe(new Date(2026, 0, 1).getTime());
+    expect(readSince("this-year", mid)).toBe(new Date(2026, 0, 1).getTime());
+  });
+  it("last month in January reads from December 1; last year from its January 1", () => {
+    expect(readSince("last-month", jan)).toBe(new Date(2025, 11, 1).getTime());
+    expect(readSince("last-year", mid)).toBe(new Date(2025, 0, 1).getTime());
   });
 });

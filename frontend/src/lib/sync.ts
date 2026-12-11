@@ -16,9 +16,15 @@ export type SyncState = {
   version: number;
   /** What the last unclear send turned out to be, until the next action. */
   outcome: Outcome | null;
+  /**
+   * A money action is being built or is waiting in the wallet to be signed
+   * (before `pending` can be set). While set, every other money button is off,
+   * on every card and screen.
+   */
+  working: boolean;
 };
 
-let state: SyncState = { pending: null, unsure: false, version: 0, outcome: null };
+let state: SyncState = { pending: null, unsure: false, version: 0, outcome: null, working: false };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<SyncState>) => {
   state = { ...state, ...patch };
@@ -36,6 +42,18 @@ export const useSync = (): SyncState => useSyncExternalStore(subscribe, syncStat
 export const confirming = (txHash: string) => set({ pending: txHash, unsure: false, outcome: null });
 /** The send's result is unclear: keep the buttons off while the chain is read. */
 export const unsure = (txHash: string) => set({ pending: txHash, unsure: true, outcome: null });
+/**
+ * Take the one money-action slot: false if another action holds it (its
+ * wallet popup may be open). Taken before anything is built; give it back
+ * with endWork when the action ends, however it ends (sent, cancelled, error).
+ */
+export function startWork(): boolean {
+  if (state.working) return false;
+  set({ working: true });
+  return true;
+}
+export const endWork = () => set({ working: false });
+
 /** Read everything again (and stop confirming), with how an unclear send ended, if it was one. */
 export const refreshAll = (outcome: Outcome | null = null) => set({ pending: null, unsure: false, version: state.version + 1, outcome });
 
@@ -57,4 +75,21 @@ export async function until(
     if (now() >= end) return false;
     await sleep(everyMs);
   }
+}
+
+/**
+ * For a screen that reads the chain more than once (Refresh, a wallet change,
+ * a new filter): each `start()` gives that read a check that says whether it is
+ * still the newest. An older read that finishes late must not set the screen.
+ */
+export function newestOnly() {
+  let n = 0;
+  return {
+    start: () => {
+      const mine = ++n;
+      return () => mine === n;
+    },
+    /** No read in flight may set the screen any more (it went away). */
+    stop: () => void n++,
+  };
 }

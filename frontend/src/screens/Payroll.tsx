@@ -18,7 +18,7 @@ import { actionToken, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { ImportPeople } from "./ImportPeople";
 import { refreshAll } from "../lib/sync";
-import { money, moneyUp, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
+import { coinName, money, moneyUp, parseMoney, plainUnitsUp, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { MAX_FEE_BPS } from "payday-off-chain";
 import { Avatar, Chip, Choice, Field, Notice, Tile, useAction, VerifyLink } from "../ui";
 
@@ -27,11 +27,6 @@ const DAY = 86_400_000;
 const monthDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
 const planPeople = (p: Payroll): PlanPerson[] => p.people.map((x) => ({ name: x.name, address: x.address, amount: x.amount, periodMs: x.periodMs, start: x.start, end: x.end, owed: x.owed }));
-/** Base units → "1234.56" for an input (rounded up to the cent, so a pick always covers). */
-const plainUnits = (units: bigint, token: Token) => {
-  const cents = (units + 9_999n) / 10_000n; // 6 decimals → cents, rounded up
-  return token.dollars ? `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}` : `${(units + 999_999n) / 1_000_000n}`;
-};
 const appUrl = () => `${location.origin}${location.pathname}`;
 
 function goTo(id: string) {
@@ -138,7 +133,7 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
           <div className="money-input">
             {token.dollars && <span aria-hidden>$</span>}
             <input inputMode="decimal" value={row.amount} onChange={(e) => set({ amount: e.target.value })} placeholder={token.dollars ? "1,200.00" : "250"} />
-            {!token.dollars && <span aria-hidden>ADA</span>}
+            {!token.dollars && <span aria-hidden>{coinName(token)}</span>}
           </div>
         </Field>
         <Field label="Started (or starts)" hint={touched && errors.start ? undefined : startLine(value, ms, startMs, token) || `Up to ${MAX_BACK_DAYS} days back.`} error={touched ? errors.start : null}>
@@ -305,8 +300,12 @@ function Strip({ payroll, fee, now }: { payroll: Payroll; fee: Fee; now: number 
           <>
             <span>Next payday <strong className="nowrap">{dayLabel(next.date)}</strong></span>
             <span className="sep" aria-hidden>·</span>
-            <span className="nowrap">{money(next.due, payroll.token)} due</span>
-            <span className="sep" aria-hidden>·</span>
+            {fee.known && (
+              <>
+                <span className="nowrap">{money(next.due, payroll.token)} due</span>
+                <span className="sep" aria-hidden>·</span>
+              </>
+            )}
             {!fee.known ? (
               <span className="muted nowrap">{fee.failed ? "Fee not read" : "Checking the fee…"}</span>
             ) : next.covered ? (
@@ -344,7 +343,7 @@ function Tiles({ payroll, fee, now }: { payroll: Payroll; fee: Fee; now: number 
       <Tile testId="tile-balance" label="Balance" value={money(payroll.balance, t)} sub={!fee.known ? "Fee not read yet" : coversDays(planPeople(payroll), payroll.balance, feeBps, now) ? "Covers the next 30 days" : "Less than 30 days of pay"} />
       <Tile testId="tile-owed" label="Owed now" value={money(owed, t)} sub="Ready to collect" />
       <Tile testId="tile-paid" label="Paid to date" value={money(paid, t)} sub="Collected by the team" />
-      <Tile testId="tile-next" label="Next payday" value={next ? dayLabel(next.date) : "None"} sub={next ? `${money(next.due, t)} due` : "No one scheduled"} />
+      <Tile testId="tile-next" label="Next payday" value={next ? dayLabel(next.date) : "None"} sub={!next ? "No one scheduled" : fee.known ? `${money(next.due, t)} due` : "Due amount after the fee is read"} />
     </div>
   );
 }
@@ -421,18 +420,19 @@ function Upcoming({ payroll, fee, now }: { payroll: Payroll; fee: Fee; now: numb
   );
 }
 
-function statusOf(p: Person, payroll: Payroll, feeBps: number, now: number): { tone: "green" | "amber" | "blue" | "grey"; text: string } {
+/** A member's status chip. Nothing says "Waiting for funds" until PayDay's fee is read (it could be wrong either way). */
+function statusOf(p: Person, payroll: Payroll, fee: Fee, now: number): { tone: "green" | "amber" | "blue" | "grey"; text: string } {
   if (p.end !== undefined) return { tone: "grey", text: p.end <= now ? "Pay stopped" : "Stopping" };
-  if (p.owed > 0n && needToCollectAt(planPeople(payroll), p.index, feeBps, now, now) > payroll.balance) return { tone: "amber", text: "Waiting for funds" };
+  if (p.owed > 0n && fee.known && needToCollectAt(planPeople(payroll), p.index, fee.bps, now, now) > payroll.balance) return { tone: "amber", text: "Waiting for funds" };
   if (p.owed > 0n) return { tone: "blue", text: "Ready to collect" };
   return { tone: "green", text: "Active" };
 }
 
-function MemberRow({ p, payroll, conn, feeBps, now, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; feeBps: number; now: number; onChange: () => void }) {
+function MemberRow({ p, payroll, conn, fee, now, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; fee: Fee; now: number; onChange: () => void }) {
   const { blocked, label, run, result, hasResult } = useAction();
   const stopped = p.end !== undefined;
   const removable = stopped && p.end! <= now - 30_000 && p.owed === 0n;
-  const status = statusOf(p, payroll, feeBps, now);
+  const status = statusOf(p, payroll, fee, now);
   const act = (fn: (w: Connected["wallet"]) => Promise<string>, done: string) =>
     run(async () => {
       if (!conn) throw new Error(needWallet);
@@ -462,7 +462,7 @@ function MemberRow({ p, payroll, conn, feeBps, now, onChange }: { p: Person; pay
         <td data-label="Status"><Chip tone={status.tone}>{status.text}</Chip></td>
         <td className="actions-cell">
           {!stopped && (
-            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded), `Pay stopped for ${displayName(p.address, p.name)}. They can still collect pay for the periods they completed.`)}>
+            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded), `Pay stopped for ${displayName(p.address, p.name)}. They can still collect pay for the periods they completed, if the balance covers it.`)}>
               {label("Stop pay")}
             </button>
           )}
@@ -509,7 +509,7 @@ function Approvers({ payroll, conn }: { payroll: Payroll; conn: Connected | null
   );
 }
 
-function Members({ payroll, conn, feeBps, now, onChange }: { payroll: Payroll; conn: Connected | null; feeBps: number; now: number; onChange: () => void }) {
+function Members({ payroll, conn, fee, now, onChange }: { payroll: Payroll; conn: Connected | null; fee: Fee; now: number; onChange: () => void }) {
   return (
     <section className="card" aria-label="Team members">
       <div className="card-head">
@@ -537,14 +537,14 @@ function Members({ payroll, conn, feeBps, now, onChange }: { payroll: Payroll; c
           </thead>
           <tbody>
             {payroll.people.map((p) => (
-              <MemberRow key={p.address + p.index} p={p} payroll={payroll} conn={conn} feeBps={feeBps} now={now} onChange={onChange} />
+              <MemberRow key={p.address + p.index} p={p} payroll={payroll} conn={conn} fee={fee} now={now} onChange={onChange} />
             ))}
           </tbody>
         </table>
       )}
       {payroll.people.length > 0 && (
         <p className="muted small" style={{ margin: "8px 0 0" }}>
-          <strong>Stop pay</strong> ends someone's pay from today. They keep the pay periods they've completed and can still collect that pay; a period that isn't finished isn't paid. Once they've collected, you can remove them.
+          <strong>Stop pay</strong> ends someone's pay from today. They keep the pay periods they've completed and can still collect that pay if the balance covers it; a period that isn't finished isn't paid. Once they've collected, you can remove them.
         </p>
       )}
       {/* Someone else's payroll: every approver stays in view (they can move its money). Yours folds away. */}
@@ -575,7 +575,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
   const errors = {
     name: name.trim() ? null : "Who are you paying?",
     address: isPreprodAddress(address) ? null : isMainnetAddress(address) ? MAINNET_ADDRESS_TEXT : "Paste their wallet address. Ask them for it; it starts with addr_test1.",
-    amount: value ? null : token.dollars ? "Enter an amount, like 1,200 or 62.50." : "Enter an amount in ADA, like 250.",
+    amount: value ? null : token.dollars ? "Enter an amount, like 1,200 or 62.50." : `Enter an amount in ${coinName(token)}, like 250.`,
     start: start && start >= today() ? null : "Pick today or a later date.",
   };
   const valid = Object.values(errors).every((x) => !x);
@@ -584,7 +584,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
   const who = name.trim() || "this team member";
   const now = Date.now();
   // The team's next payday, as a quick pick (adding later can't start in the past).
-  const teamNext = payroll ? Math.min(...payroll.people.flatMap((p) => paydaysOf({ ...p, owed: p.owed }, now, now + 60 * DAY).slice(0, 1)), Infinity) : Infinity;
+  const teamNext = payroll ? Math.min(...payroll.people.flatMap((p) => paydaysOf({ ...p, owed: p.owed }, now, now + 60 * DAY, 1)), Infinity) : Infinity;
   const quick = [{ label: "Today", value: today() }, ...(Number.isFinite(teamNext) ? [{ label: "Team's next payday", value: localDate(teamNext) }] : [])];
   // Warn, never block: would this person push the balance under 30 days of pay?
   const under30 =
@@ -622,7 +622,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
             <div className="money-input">
               {token.dollars && <span aria-hidden>$</span>}
               <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "1,200.00" : "250"} />
-              {!token.dollars && <span aria-hidden>ADA</span>}
+              {!token.dollars && <span aria-hidden>{coinName(token)}</span>}
             </div>
           </Field>
           <Field label="Starts" hint={Number.isFinite(first) && !(touched && errors.start) ? `First payday: ${dayLabel(first)}.` : "Today or later."} error={touched ? errors.start : null}>
@@ -690,7 +690,7 @@ function AddFunds({ conn, payroll, token, fee, onChange }: { conn: Connected | n
         <div className="picks" aria-label="How much to add">
           <span className="muted small">Add enough for:</span>
           {picks.map((k) => (
-            <button key={k.id} type="button" className="todo" onClick={() => setAmount(plainUnits(k.amount, token))}>
+            <button key={k.id} type="button" className="todo" onClick={() => setAmount(plainUnitsUp(k.amount, token))}>
               {k.label}: {moneyUp(k.amount, token)}
             </button>
           ))}
@@ -715,7 +715,7 @@ function AddFunds({ conn, payroll, token, fee, onChange }: { conn: Connected | n
           <div className="money-input">
             {token.dollars && <span aria-hidden>$</span>}
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1,000" />
-            {!token.dollars && <span aria-hidden>ADA</span>}
+            {!token.dollars && <span aria-hidden>{coinName(token)}</span>}
           </div>
         </Field>
         <button className="btn btn-primary" disabled={sending}>{label("Add funds")}</button>
@@ -861,7 +861,7 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
           <Strip payroll={payroll} fee={fee} now={now} />
           <Tiles payroll={payroll} fee={fee} now={now} />
           <Upcoming payroll={payroll} fee={fee} now={now} />
-          <Members payroll={payroll} conn={conn} feeBps={feeBps} now={now} onChange={reload} />
+          <Members payroll={payroll} conn={conn} fee={fee} now={now} onChange={reload} />
         </>
       )}
       {payroll && (

@@ -3,6 +3,7 @@
 // collected, and changes. Read-only; names come from this browser only.
 import { parsePotDatum, unitKey, type PotDatum } from "payday-off-chain";
 
+import { ProviderLimitError } from "./paced";
 import type { Activity } from "./records";
 import type { Token } from "./tokens";
 
@@ -63,7 +64,7 @@ const qty = (amounts: Amount[], unit: string) => BigInt(amounts.find((x) => x.un
 export const PAGE_SIZE = 100;
 /** A safety stop: 50 pages is 5,000 transactions of one payroll. Past it the list says it's incomplete. */
 export const MAX_PAGES = 50;
-/** Transactions read at once (each needs its own request). */
+/** Transactions read at once (each needs its own request; the getter paces them). */
 const AT_ONCE = 6;
 
 /** Run `fn` over `items`, at most `n` at a time, keeping the order. */
@@ -81,39 +82,147 @@ export async function inBatches<T, R>(items: T[], n: number, fn: (x: T) => Promi
   return out;
 }
 
+/** A row of the provider's list of a payroll's transactions, newest first. */
+type ListRow = { tx_hash: string; block_time: number };
+
 /**
- * Every transaction of one payroll, newest first: pages through the
- * provider's list until it runs out. `complete` is false only if the safety
- * stop (MAX_PAGES) was reached, and the screen says so.
+ * What this page has already read, for the rest of the browser session (a
+ * reload starts over). Chain history doesn't change, so a transaction's two
+ * sides are read once, and a payroll's list once, up to where it was read;
+ * a later read asks only for what's newer, and older pages if it needs them.
+ * No names here: rows are named when they're made, from this browser.
+ */
+export type HistoryCache = {
+  /** `${payrollId}:${txHash}` → the payroll before and after that transaction. */
+  sides: Map<string, { before: PotSide; after: PotSide }>;
+  /** payrollId → its list as last read, newest first; `end`: it reached the payroll's first transaction. */
+  lists: Map<string, { rows: ListRow[]; end: boolean }>;
+};
+export const newHistoryCache = (): HistoryCache => ({ sides: new Map(), lists: new Map() });
+const sessionCache = newHistoryCache();
+
+/**
+ * Why a list may be missing transactions, worst first:
+ * - quota: the provider's daily limit is used up (or it blocked the key);
+ * - rate: it kept saying "too many requests" after the retries;
+ * - failed: it kept failing (a fault or no answer) after the retries;
+ * - missing: it couldn't give one transaction's details yet (it can lag a new block);
+ * - cap: a payroll passed the safety stop (MAX_PAGES).
+ */
+export type ReadProblem = "quota" | "rate" | "failed" | "missing" | "cap";
+const WORST: ReadProblem[] = ["quota", "rate", "failed", "missing", "cap"];
+export const worse = (a: ReadProblem | null, b: ReadProblem | null): ReadProblem | null =>
+  a === null ? b : b === null ? a : WORST.indexOf(a) <= WORST.indexOf(b) ? a : b;
+
+const problemOf = (e: unknown): ReadProblem => (e instanceof ProviderLimitError ? e.limit : "failed");
+
+export type ActivityRead = {
+  items: Activity[];
+  /** Every transaction in the range asked for is here. */
+  complete: boolean;
+  problem: ReadProblem | null;
+};
+
+/**
+ * Every transaction of one payroll, newest first, as history rows. Pages
+ * through the provider's list until it runs out, or, with `since` (unix ms),
+ * until a page reaches older than that; rows from before `since` aren't read
+ * in detail. If the provider's limits stop the read, what was read comes back
+ * with `complete: false` and the reason. `get` should pace itself (lib/paced.ts).
  */
 export async function payrollActivity(
   get: (path: string) => Promise<unknown>,
   p: { id: string; name: string; token: Token },
   nameOf: Named,
-  maxPages = MAX_PAGES,
-): Promise<{ items: Activity[]; complete: boolean }> {
-  const txs: { tx_hash: string; block_time: number }[] = [];
-  let complete = false;
-  for (let page = 1; page <= maxPages; page++) {
-    const rows = ((await get(`assets/${p.id}/transactions?order=desc&count=${PAGE_SIZE}&page=${page}`)) ?? []) as { tx_hash: string; block_time: number }[];
-    txs.push(...rows);
-    if (rows.length < PAGE_SIZE) {
-      complete = true;
+  opts: { since?: number; maxPages?: number; cache?: HistoryCache } = {},
+): Promise<ActivityRead> {
+  const { since, maxPages = MAX_PAGES, cache = sessionCache } = opts;
+  const known = cache.lists.get(p.id);
+  const knownAt = new Map(known?.rows.map((r, i) => [r.tx_hash, i]));
+  const rows: ListRow[] = [];
+  const have = new Set<string>();
+  const add = (r: ListRow) => {
+    if (!have.has(r.tx_hash)) {
+      have.add(r.tx_hash);
+      rows.push(r);
+    }
+  };
+  const oldEnough = () => since !== undefined && rows.length > 0 && rows[rows.length - 1].block_time * 1000 < since;
+  let problem: ReadProblem | null = null;
+  let end = false;
+  let joined = !known;
+
+  for (let page = 1; ; ) {
+    if (page > maxPages) {
+      problem = "cap";
       break;
     }
+    let got: ListRow[];
+    try {
+      got = ((await get(`assets/${p.id}/transactions?order=desc&count=${PAGE_SIZE}&page=${page}`)) ?? []) as ListRow[];
+    } catch (e) {
+      problem = problemOf(e); // keep what was read; the screen says why it may be short
+      break;
+    }
+    let met = -1;
+    for (const r of got) {
+      if (!joined && knownAt.has(r.tx_hash)) {
+        met = knownAt.get(r.tx_hash)!;
+        break;
+      }
+      add(r);
+    }
+    if (met >= 0) {
+      // Everything from here back was read before: take it from the cache.
+      joined = true;
+      for (const r of known!.rows.slice(met)) add(r);
+      if (known!.end) {
+        end = true;
+        break;
+      }
+      if (oldEnough()) break;
+      page = Math.floor(rows.length / PAGE_SIZE) + 1; // the page after what the cache holds
+      continue;
+    }
+    if (got.length < PAGE_SIZE) {
+      end = true;
+      break;
+    }
+    if (oldEnough()) break;
+    page++;
   }
-  const seen = new Set<string>();
-  const unique = txs.filter((t) => !seen.has(t.tx_hash) && !!seen.add(t.tx_hash));
-  const perTx = await inBatches(unique, AT_ONCE, async (t) => {
-    const u = (await get(`txs/${t.tx_hash}/utxos`)) as { inputs: TxUtxo[]; outputs: TxUtxo[] } | null;
-    if (!u) return [];
-    const side = (list: TxUtxo[]): PotSide => {
-      const o = list.find((x) => qty(x.amount, p.id) === 1n && x.inline_datum);
-      if (!o) return null;
-      const datum = parsePotDatum(o.inline_datum!, 0);
-      return { datum, units: qty(o.amount, unitKey(datum.unit)) };
-    };
-    return classify(side(u.inputs), side(u.outputs), nameOf).map((r) => ({ ...r, time: t.block_time * 1000, txHash: t.tx_hash, token: p.token, payrollName: p.name }));
+  // A list cut short by the provider isn't kept: the next read starts over from the newest.
+  if (!problem || problem === "cap") cache.lists.set(p.id, { rows, end });
+
+  const wanted = since === undefined ? rows : rows.filter((r) => r.block_time * 1000 >= since);
+  let stopped = false; // the provider refused or kept failing: don't ask again in this read
+  const perTx = await inBatches(wanted, AT_ONCE, async (t) => {
+    const key = `${p.id}:${t.tx_hash}`;
+    let sides = cache.sides.get(key);
+    if (!sides) {
+      if (stopped) return [];
+      let u: { inputs: TxUtxo[]; outputs: TxUtxo[] } | null;
+      try {
+        u = (await get(`txs/${t.tx_hash}/utxos`)) as typeof u;
+      } catch (e) {
+        stopped = true;
+        problem = worse(problem, problemOf(e));
+        return [];
+      }
+      if (!u) {
+        problem = worse(problem, "missing"); // not read yet (the provider can lag a block): not cached, read next time
+        return [];
+      }
+      const side = (list: TxUtxo[]): PotSide => {
+        const o = list.find((x) => qty(x.amount, p.id) === 1n && x.inline_datum);
+        if (!o) return null;
+        const datum = parsePotDatum(o.inline_datum!, 0);
+        return { datum, units: qty(o.amount, unitKey(datum.unit)) };
+      };
+      sides = { before: side(u.inputs), after: side(u.outputs) };
+      cache.sides.set(key, sides);
+    }
+    return classify(sides.before, sides.after, nameOf).map((r) => ({ ...r, time: t.block_time * 1000, txHash: t.tx_hash, token: p.token, payrollName: p.name }));
   });
-  return { items: perTx.flat(), complete };
+  return { items: perTx.flat(), complete: problem === null && (end || oldEnough()), problem };
 }

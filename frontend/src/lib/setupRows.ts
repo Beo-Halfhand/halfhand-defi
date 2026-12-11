@@ -4,8 +4,9 @@
 // exactly what a typed one is. Pure functions, no browser state.
 import { setupStartError, type NewPerson } from "./backpay";
 import { isMainnetAddress, isPreprodAddress, MAINNET_ADDRESS_TEXT } from "./format";
+import { walletKey } from "./payrolls";
 import { dayStart, periodMs, today, type Frequency } from "./schedule";
-import { parseMoney, type Token } from "./tokens";
+import { coinName, parseMoney, type Token } from "./tokens";
 
 export type Row = { key: number; name: string; address: string; amount: string; freq: Frequency; start: string };
 
@@ -25,10 +26,10 @@ export function rowErrors(r: Row, token: Token, rows: Row[], now = Date.now()) {
     name: !r.name.trim() ? "Who are you paying?" : r.name.trim().length > MAX_NAME ? `Keep the name under ${MAX_NAME} letters.` : null,
     address: !isPreprodAddress(address)
       ? isMainnetAddress(address) ? MAINNET_ADDRESS_TEXT : "Paste their wallet address. Ask them for it; it starts with addr_test1."
-      : rows.some((o) => o.key !== r.key && o.address.trim() === address && o.key < r.key)
+      : rows.some((o) => o.key < r.key && walletKey(o.address) === walletKey(address))
         ? "This wallet is already on the list."
         : null,
-    amount: parseMoney(r.amount, token) ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : "Enter an amount in ADA, like 250.",
+    amount: parseMoney(r.amount, token) ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : `Enter an amount in ${coinName(token)}, like 250.`,
     start: setupStartError(r.start, now),
   };
 }

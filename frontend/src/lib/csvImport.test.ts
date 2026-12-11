@@ -1,5 +1,7 @@
+import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
+import { setupPeopleError } from "./backpay";
 import { dateFrom, frequencyFrom, importRows, MAX_SHOWN, shownErrors, splitCsv, templateCsv } from "./csvImport";
 import { approverAddress } from "./payrolls";
 import { newRow, type Row } from "./setupRows";
@@ -109,6 +111,20 @@ describe("bad rows: nothing is imported, each problem named by row", () => {
     expect(errorsOf(csv(HEADER, line(1), line(2), line(3, { address: addr(1) })))).toEqual(["Row 4 (Person 3): this wallet is already on row 2."]);
     const typed = newRow({ name: "Typed In", address: addr(2), amount: "50" });
     expect(errorsOf(csv(HEADER, line(2)), [typed])).toEqual(["Row 2 (Person 2): this wallet is already on the form."]);
+  });
+
+  it("the same wallet with and without its stake part is a duplicate too (the contract pays the signing key)", () => {
+    const key = (7).toString(16).padStart(56, "0");
+    const withStake = serializeAddressObj(pubKeyAddress(key, "ab".repeat(28)), 0);
+    expect(withStake).not.toBe(addr(7));
+    expect(errorsOf(csv(HEADER, line(7), line(8, { address: withStake })))).toEqual(["Row 3 (Person 8): this wallet is already on row 2."]);
+    const typed = newRow({ name: "Typed In", address: withStake, amount: "50" });
+    expect(errorsOf(csv(HEADER, line(7)), [typed])).toEqual(["Row 2 (Person 7): this wallet is already on the form."]);
+    // And the list check before signing says the same.
+    expect(setupPeopleError([
+      { name: "A", address: addr(7), amount: 1n, periodMs: 1, start: NOW },
+      { name: "B", address: withStake, amount: 1n, periodMs: 1, start: NOW },
+    ], NOW)).toBe("B's wallet is on the list twice.");
   });
 
   it("a schedule or date it can't read, and a start more than 90 days back", () => {

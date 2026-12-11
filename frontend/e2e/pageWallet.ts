@@ -22,10 +22,17 @@ export function collectErrors(page: Page): { errors: string[]; notFound: string[
   return { errors, notFound };
 }
 
-/** A CIP-30 wallet in the page, backed by a key and the fake ledger here. */
-export async function connectableWallet(page: Page, ledger: FakeLedger, wallet: MeshWallet, address: string) {
+/**
+ * A CIP-30 wallet in the page, backed by a key and the fake ledger here.
+ * `beforeSign` runs before each signature, like a person still looking at the
+ * wallet's popup: a test can hold it there.
+ */
+export async function connectableWallet(page: Page, ledger: FakeLedger, wallet: MeshWallet, address: string, opts: { beforeSign?: () => Promise<void> } = {}) {
   await page.exposeFunction("ledgerUtxos", () => ledger.at(address).map((u) => toTxUnspentOutput(toMesh(u)).toCbor()));
-  await page.exposeFunction("ledgerSign", (tx: string) => wallet.signTx(tx, true, false));
+  await page.exposeFunction("ledgerSign", async (tx: string) => {
+    await opts.beforeSign?.();
+    return wallet.signTx(tx, true, false);
+  });
   await page.addInitScript((hex: string) => {
     const w = window as unknown as { ledgerUtxos: () => Promise<string[]>; ledgerSign: (tx: string) => Promise<string> };
     const api = {

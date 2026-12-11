@@ -6,6 +6,7 @@
 // approver's address, and must be confirmed before you add money to it,
 // because its other approvers can move money out.
 import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+import { earned, owed, type Payee } from "payday-off-chain";
 
 export const NOT_MINE_LABEL = "Someone added you as an approver";
 
@@ -35,6 +36,33 @@ export function approverShown(keyHash: string, known: (string | null | undefined
 
 /** The signing key of an address, to compare approvers with the connected wallet. */
 export const keyOf = (address: string): string => deserializeAddress(address).pubKeyHash;
+
+/**
+ * Who a wallet address pays: its signing key, which is what the contract
+ * matches a payee on. The same key with and without a stake part is one
+ * wallet. An address with no signing key (or not an address) stands for itself.
+ */
+export function walletKey(address: string): string {
+  const a = address.trim();
+  try {
+    return keyOf(a) || a;
+  } catch {
+    return a;
+  }
+}
+
+/**
+ * My pay's "paid ahead of you": people listed before `index` who can still
+ * collect first. That's anyone owed pay now, still being paid, or stopped with
+ * a payday still to come before the stop (a stop can be set ahead; Stop pay's
+ * own is about two minutes ahead, and counts only if a payday falls in it).
+ * Not this wallet's own earlier place on the same payroll.
+ */
+export function aheadOfYou(payees: Payee[], index: number, now: number): number {
+  const me = walletKey(payees[index].address);
+  const canCollect = (x: Payee) => x.end === null || owed(x, now) > 0n || earned(x, x.end) > earned(x, now);
+  return payees.slice(0, index).filter((x) => walletKey(x.address) !== me && canCollect(x)).length;
+}
 
 /**
  * Pots this browser created first, newest first (`createdIds` is in creation

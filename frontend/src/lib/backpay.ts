@@ -10,6 +10,7 @@
 import { earned, MAX_PAYEES, type Payee } from "payday-off-chain";
 
 import { isPreprodAddress } from "./format";
+import { walletKey } from "./payrolls";
 import { dayStart } from "./schedule";
 
 export const MAX_BACK_DAYS = 90;
@@ -59,8 +60,8 @@ export function setupPeopleError(people: NewPerson[], now = Date.now()): string 
   for (const p of people) {
     const who = p.name.trim() || "Someone";
     if (!isPreprodAddress(p.address)) return `${who}'s wallet address isn't on the test network. It starts with addr_test1.`;
-    if (seen.has(p.address)) return `${who}'s wallet is on the list twice.`;
-    seen.add(p.address);
+    if (seen.has(walletKey(p.address))) return `${who}'s wallet is on the list twice.`;
+    seen.add(walletKey(p.address));
     if (p.amount <= 0n) return `${who} needs an amount above zero.`;
     if (!(p.periodMs > 0)) return `${who} needs a pay schedule.`;
     if (!Number.isFinite(p.start) || p.start < dayStart(earliestStart(now))) return `${who}'s start date is more than ${MAX_BACK_DAYS} days back.`;

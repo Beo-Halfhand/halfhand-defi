@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { claimable, owed as chainOwed, protocolFee, type Payee } from "payday-off-chain";
 
-import { checklist, coversDays, needAt, needToCollect, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
+import { checklist, coversDays, needAt, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
 
 const DAY = 86_400_000;
 const $ = (d: number) => BigInt(d) * 1_000_000n;
@@ -133,11 +133,11 @@ describe("what the balance must hold so everyone can collect (the contract's sen
   });
 });
 
-// Outside review H1 (12-11): "Through the next payday" said $2,010 and the strip
+// "Through the next payday" said $2,010 and the strip
 // said Covered, but one minute after that payday the contract needed $2,055
-// for Sam (listed second): his $1,005 plus Alex's $1,000 held at 5%. This is
-// B1 again, one payday later. Every forward number now uses needAt.
-describe("forward numbers hold what the contract holds after a payday (review H1)", () => {
+// for Sam (listed second): his $1,005 plus Alex's $1,000 held at 5%. The same
+// shortfall one payday later. Every forward number now uses needAt.
+describe("forward numbers hold what the contract holds after a payday", () => {
   const T = 1_800_000_000_000;
   const W = 7 * DAY;
   const $ = (n: number) => BigInt(Math.round(n * 100)) * 10_000n;
@@ -170,7 +170,7 @@ describe("forward numbers hold what the contract holds after a payday (review H1
     // Last payday in the window is day 30 (2, 9, 16, 23, 30): Sam collecting first there needs Alex's 5 weeks at 5%.
     expect(month).toBe($(5000) + protocolFee($(5000), 50) + $(5000) + protocolFee($(5000), 500));
   });
-  it("an earlier person's payday inside the claim's 2-minute upper bound is held too (review L2)", () => {
+  it("an earlier person's payday inside the claim's 2-minute upper bound is held too", () => {
     // Alex is paid 1 minute after Sam: the contract counts Alex's new week when Sam collects at Sam's payday.
     const late: Payee[] = [{ ...chain[0], start: chain[0].start + 60_000 }, chain[1]];
     const p2 = late.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, owed: chainOwed(p, T) }));
@@ -224,5 +224,112 @@ describe("needAt against the contract's claimable(), random teams and collect or
         }
       }
     }
+  });
+});
+
+// The contract allows any pay period above zero. Walking every payday made a
+// payroll with a 1 ms period (3.5 × 10¹⁰ paydays in Upcoming's 400 days) freeze
+// the page, and a 1-hour one slow. Paydays are now counted, not listed; these
+// check the count against the walk it replaced, on random people and teams.
+describe("paydays counted, not walked", () => {
+  /** The walk this replaced, kept here as the reference. */
+  function walked(p: PlanPerson, from: number, to: number): number[] {
+    const out: number[] = [];
+    if (p.periodMs <= 0) return out;
+    let k = from < p.start ? 1 : Math.floor((from - p.start) / p.periodMs) + 1;
+    for (let t = p.start + k * p.periodMs; t <= to; t = p.start + ++k * p.periodMs) {
+      if (p.end !== undefined && t > p.end) break;
+      if (t > from) out.push(t);
+    }
+    return out;
+  }
+  /** Upcoming as it was, over the walk (people listed once per day, as now). */
+  function upcomingWalked(people: PlanPerson[], balance: bigint, feeBps: number, now: number, count: number) {
+    const days = new Map<string, { date: number; last: number; pay: bigint; fee: bigint; people: Set<string> }>();
+    for (const p of people)
+      for (const t of walked(p, now, now + 400 * DAY)) {
+        const k = new Date(t).toDateString();
+        const d = days.get(k) ?? { date: t, last: t, pay: 0n, fee: 0n, people: new Set<string>() };
+        d.date = Math.min(d.date, t);
+        d.last = Math.max(d.last, t);
+        d.pay += p.amount;
+        d.fee += protocolFee(p.amount, feeBps);
+        d.people.add(p.name || p.address);
+        days.set(k, d);
+      }
+    return [...days.values()]
+      .sort((a, b) => a.date - b.date)
+      .slice(0, count)
+      .map(({ last, people: who, ...d }) => ({ ...d, people: [...who].sort(), balanceAfter: balance - needAtWalked(people, feeBps, now, last) }));
+  }
+  /** needAt with owedAt over the walk. */
+  function needAtWalked(people: PlanPerson[], feeBps: number, now: number, t: number): bigint {
+    const owedBy = (ps: PlanPerson[], at: number) => ps.map((p) => ({ ...p, owed: p.owed + p.amount * BigInt(walked(p, now, at).length) }));
+    let most = 0n;
+    owedBy(people, t).forEach((p, i) => {
+      if (p.owed === 0n) return;
+      let need = p.owed + protocolFee(p.owed, feeBps);
+      for (const q of owedBy(people.slice(0, i), t + 140_000)) need += q.owed + protocolFee(q.owed, 500);
+      if (need > most) most = need;
+    });
+    return most;
+  }
+  const rng = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31);
+  const T = 1_800_000_000_000;
+  const PERIODS = [60_000, 47 * 60_000, 3_600_000, 5 * 3_600_000, DAY, 7 * DAY, 14 * DAY, 30 * DAY];
+  const person = (r: () => number, i: number, periods = PERIODS): PlanPerson => {
+    const periodMs = periods[Math.floor(r() * periods.length)];
+    const start = T - Math.floor(r() * 60 * DAY) + Math.floor(r() * 20 * DAY);
+    const end = r() < 0.3 ? start + Math.floor(r() * 90 * DAY) : undefined;
+    return { address: `p${i}`, amount: BigInt(1 + Math.floor(r() * 5_000_000_000)), periodMs, start, end, owed: BigInt(Math.floor(r() * 3)) * 1_000_000n };
+  };
+
+  it("paydayCount and paydaysOf match the walk, edge to edge", () => {
+    const r = rng(7);
+    for (let n = 0; n < 4_000; n++) {
+      const p = person(r, n);
+      const from = T - Math.floor(r() * 70 * DAY) + Math.floor(r() * 40 * DAY);
+      // Windows of all sizes, and ones that end exactly on a payday or a stop.
+      const to = [from + Math.floor(r() * 3 * DAY), from + Math.floor(r() * 60 * DAY), p.start + Math.floor(r() * 20) * p.periodMs, p.end ?? from][n % 4];
+      const want = walked(p, from, to);
+      expect(paydayCount(p, from, to), `case ${n}`).toBe(want.length);
+      expect(paydaysOf(p, from, to)).toEqual(want.slice(0, 1_000));
+      expect(paydaysOf(p, from, to, 2)).toEqual(want.slice(0, 2));
+    }
+  });
+
+  it("owedAt, needAt and Upcoming are exactly what the walk gave, on 300 random teams", () => {
+    const r = rng(11);
+    for (let seed = 0; seed < 300; seed++) {
+      // Periods from 47 minutes up (the walk over 400 days of 1-minute paydays is the slow part being replaced).
+      const people = Array.from({ length: 1 + Math.floor(r() * 6) }, (_, i) => person(r, i, PERIODS.slice(1)));
+      const now = T + Math.floor(r() * DAY);
+      const t = now + Math.floor(r() * 40 * DAY);
+      expect(owedAt(people, now, t).map((p) => p.owed), `seed ${seed}`).toEqual(people.map((p) => p.owed + p.amount * BigInt(walked(p, now, t).length)));
+      expect(needAt(people, 50, now, t), `seed ${seed}`).toBe(needAtWalked(people, 50, now, t));
+      const balance = BigInt(Math.floor(r() * 20_000_000_000));
+      const got = upcoming(people, balance, 50, now, 6).map(({ date, pay, fee, balanceAfter, people: who }) => ({ date, pay, fee, balanceAfter, people: [...who].sort() }));
+      expect(got, `seed ${seed}`).toEqual(upcomingWalked(people, balance, 50, now, 6));
+    }
+  });
+
+  it("a 1 ms period and a 1-hour period on a 30-person team: every number in a moment", () => {
+    const team: PlanPerson[] = Array.from({ length: 30 }, (_, i) => ({ address: `p${i}`, amount: 1_000_000n, periodMs: i === 0 ? 1 : 3_600_000, start: T - 10 * DAY, owed: 0n }));
+    const started = performance.now();
+    const rows = upcoming(team, 10n ** 12n, 50, T, 12);
+    const month = needAt(team, 50, T, T + 30 * DAY);
+    const covers = coversDays(team, 10n ** 12n, 50, T);
+    const picks = fundingPicks(team, 0n, 50, T);
+    todos(team, 0n, 50, T, fmt);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    // The 1 ms person earns 1 a millisecond: 30 days is 2,592,000,000 paydays.
+    expect(owedAt([team[0]], T, T + 30 * DAY)[0].owed).toBe(2_592_000_000n * 1_000_000n);
+    expect(paydayCount(team[0], T, T + 400 * DAY)).toBe(400 * DAY);
+    expect(paydaysOf(team[0], T, T + 400 * DAY)).toHaveLength(1_000);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].pay).toBeGreaterThan(0n);
+    expect(month).toBeGreaterThan(0n);
+    expect(covers).toBe(false);
+    expect(picks.length).toBeGreaterThan(0);
   });
 });

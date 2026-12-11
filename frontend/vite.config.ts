@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -106,4 +107,6 @@ export default defineConfig({
   optimizeDeps: { esbuildOptions: { target: "es2022" } },
   server: { port: 5173, proxy, allowedHosts },
   preview: { port: 4173, proxy, allowedHosts },
+  // Unit tests run in one time zone, west of UTC, whatever the machine's (src/test-setup.ts).
+  test: { setupFiles: ["./src/test-setup.ts"] },
 });

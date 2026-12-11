@@ -134,7 +134,7 @@ for (const sc of scenarios()) {
         await bot.connect(m.name);
         const card = await bot.myPay();
         await expect(card.locator(".ready strong")).toHaveText(usd(owed[i]));
-        // Review R2: how many people are paid ahead (listed earlier, not stopped with nothing owed).
+        // How many people are paid ahead: listed earlier and able to collect first (a stopped person who collected everything isn't).
         const ahead = i - (sc.stopFirst && k === 1 && collectors[0].i < i ? 1 : 0);
         await expect(card.getByTestId("ahead")).toHaveText(ahead === 0 ? "No one is paid ahead of you on this payroll." : new RegExp(`^${ahead} ${ahead === 1 ? "person is" : "people are"} paid ahead of you on this payroll`));
         await bot.collect();

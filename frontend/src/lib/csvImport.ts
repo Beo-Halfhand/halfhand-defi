@@ -9,6 +9,7 @@ import { MAX_PAYEES } from "payday-off-chain";
 
 import { localDate, MAX_BACK_DAYS, setupPeopleError } from "./backpay";
 import { isMainnetAddress, MAINNET_ADDRESS_TEXT } from "./format";
+import { walletKey } from "./payrolls";
 import { blankRow, MAX_NAME, newRow, rowErrors, toPerson, type Row } from "./setupRows";
 import { type Frequency } from "./schedule";
 import type { Token } from "./tokens";
@@ -219,7 +220,7 @@ export function importRows(text: string, token: Token, existing: Row[], now = Da
     if (e.name) errors.push(!row.name.trim() ? `${who}: the name is missing.` : `${who}: the name is over ${MAX_NAME} letters.`);
     if (e.address) {
       const a = row.address.trim();
-      const first = all.find((o) => o.key < row.key && o.address.trim() === a);
+      const first = all.find((o) => o.key < row.key && walletKey(o.address) === walletKey(a));
       errors.push(
         !a
           ? `${who}: the wallet address is missing.`

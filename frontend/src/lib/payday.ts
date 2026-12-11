@@ -1,11 +1,12 @@
 import { customNetwork, type BrowserWallet, type NetworkInput } from "@meshsdk/core";
 import { keyHashOf, owed, PaydayContract, type Pot } from "payday-off-chain";
 
-import { payrollActivity } from "./activity";
+import { payrollActivity, worse, type ReadProblem } from "./activity";
 import { chainGet, provider } from "./chain";
+import { paced } from "./paced";
 import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberName } from "./people";
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
-import { approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
+import { aheadOfYou, approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import type { Activity } from "./records";
@@ -77,9 +78,9 @@ export type MyPay = {
   /** The payroll can't cover all of it yet: the team needs to add funds. */
   waitingForFunds: boolean;
   /**
-   * People listed before you on this payroll who can still collect (not
-   * stopped, or stopped and still owed). If its balance runs short, the
-   * contract pays them first.
+   * People listed before you on this payroll who can still collect (still
+   * paid, a stop still to come, or owed), not counting your own earlier place
+   * on it. If its balance runs short, the contract pays them first.
    */
   aheadOfYou: number;
   /** Their schedule, for "Add paydays to my calendar". */
@@ -144,6 +145,9 @@ const look: ChainLook = {
 };
 
 const signSendConfirm = (built: Sendable, potId: string | null) => sendAndConfirm(built, potId, look);
+
+/** History reads, paced and retried (lib/paced.ts): one bucket for every read of the page's history. */
+const historyGet = paced((path: string) => chainGet(path));
 
 /** On load: keep the money buttons off while a send this browser couldn't settle is still open. */
 export function resumeUnclearSends(): () => void {
@@ -347,7 +351,7 @@ export const payday = {
           feeAda: q.feeAda,
           nextPayday: nextPaydayOf(p.start, p.period, Date.now(), p.end ?? undefined),
           waitingForFunds: q.short,
-          aheadOfYou: pot.datum.payees.slice(0, index).filter((x) => x.end === null || owed(x, Date.now()) > 0n).length,
+          aheadOfYou: aheadOfYou(pot.datum.payees, index, Date.now()),
           amount: p.amount,
           periodMs: p.period,
           end: p.end ?? undefined,
@@ -383,25 +387,36 @@ export const payday = {
 
   /**
    * Payment history from public chain data: funding, pay collected and changes,
-   * newest first, every transaction of every payroll (paged). An approver sees
-   * every payroll they approve for; a team member who approves none sees only
-   * their own pay; signed out, nothing (other teams' payments are public on
-   * chain, but not this screen's business). `complete` is false only if a
-   * payroll passed the reader's safety stop (5,000 transactions).
+   * newest first, every transaction of every payroll (paged), or from `since`
+   * (unix ms) on. An approver sees every payroll they approve for; a team
+   * member who approves none sees only their own pay; signed out, nothing
+   * (other teams' payments are public on chain, but not this screen's
+   * business). `complete` is false if anything in the range couldn't be read;
+   * `problem` says why (lib/activity.ts), and the list holds what was read.
    */
-  history: async (w: BrowserWallet | null): Promise<{ items: Activity[]; scope: "team" | "mine" | "none"; complete: boolean }> => {
-    if (demoMode) return { items: EXAMPLE_HISTORY, scope: "team", complete: true };
-    if (!record || !w) return { items: [], scope: "none", complete: true };
+  history: async (
+    w: BrowserWallet | null,
+    opts: { since?: number } = {},
+  ): Promise<{ items: Activity[]; scope: "team" | "mine" | "none"; complete: boolean; problem: ReadProblem | null }> => {
+    if (demoMode) return { items: EXAMPLE_HISTORY, scope: "team", complete: true, problem: null };
+    if (!record || !w) return { items: [], scope: "none", complete: true, problem: null };
     const read = async (list: { id: string; name: string; token: Token }[]) => {
       // One payroll at a time; each reads its own transactions a few at once.
       const all: Activity[] = [];
       let complete = true;
+      let problem: ReadProblem | null = null;
       for (const p of list) {
-        const r = await payrollActivity((path) => chainGet(path), p, nameFor);
+        const r = await payrollActivity(historyGet, p, nameFor, { since: opts.since });
         all.push(...r.items);
         complete &&= r.complete;
+        problem = worse(problem, r.problem);
+        // The provider refused or kept failing: don't spend more requests on the rest now.
+        if (r.problem && r.problem !== "missing" && r.problem !== "cap") {
+          complete = false;
+          break;
+        }
       }
-      return { items: all.sort((a, b) => b.time - a.time), complete };
+      return { items: all.sort((a, b) => b.time - a.time), complete, problem };
     };
     const team = await payday.myPayrolls(w);
     if (team.length > 0) return { ...(await read(team)), scope: "team" };
@@ -409,6 +424,6 @@ export const payday = {
     const paid = await contractFor(w).potsForPayee(await w.getChangeAddress());
     const list = [...new Map(paid.map(({ pot }) => [pot.id, { ...toPayroll(pot, false), name: potNames()[pot.id] ?? "Your team's payroll" }])).values()];
     const r = await read(list);
-    return { items: r.items.filter((a) => a.member !== null && keyHashOf(a.member) === me), scope: "mine", complete: r.complete };
+    return { items: r.items.filter((a) => a.member !== null && keyHashOf(a.member) === me), scope: "mine", complete: r.complete, problem: r.problem };
   },
 };

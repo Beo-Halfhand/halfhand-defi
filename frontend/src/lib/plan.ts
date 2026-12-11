@@ -35,14 +35,50 @@ export type UpcomingPayday = {
 
 const dayKey = (t: number) => new Date(t).toDateString();
 
-/** Paydays (period ends) of one person in (from, to]. */
-export function paydaysOf(p: PlanPerson, from: number, to: number): number[] {
+/**
+ * How many paydays (period ends) one person has in (from, to]: counted, not
+ * listed, so a tiny pay period (the contract allows any period above zero)
+ * costs nothing. The contract counts earned pay the same way, in whole periods.
+ */
+export function paydayCount(p: PlanPerson, from: number, to: number): number {
+  if (!(p.periodMs > 0)) return 0;
+  const last = p.end === undefined ? to : Math.min(to, p.end);
+  if (last < p.start + p.periodMs) return 0;
+  const first = from < p.start ? 1 : Math.floor((from - p.start) / p.periodMs) + 1;
+  const end = Math.floor((last - p.start) / p.periodMs);
+  return Math.max(0, end - first + 1);
+}
+
+/** Paydays (period ends) of one person in (from, to], the first `limit` of them. */
+export function paydaysOf(p: PlanPerson, from: number, to: number, limit = 1_000): number[] {
   const out: number[] = [];
-  if (p.periodMs <= 0) return out;
-  let k = from < p.start ? 1 : Math.floor((from - p.start) / p.periodMs) + 1;
-  for (let t = p.start + k * p.periodMs; t <= to; t = p.start + ++k * p.periodMs) {
-    if (p.end !== undefined && t > p.end) break;
-    if (t > from) out.push(t);
+  const n = Math.min(paydayCount(p, from, to), limit);
+  if (n === 0) return out;
+  const first = from < p.start ? 1 : Math.floor((from - p.start) / p.periodMs) + 1;
+  for (let k = 0; k < n; k++) out.push(p.start + (first + k) * p.periodMs);
+  return out;
+}
+
+/** The next local midnight after `t`. */
+const nextMidnight = (t: number) => {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+};
+
+/**
+ * One person's paydays in (from, to], a day at a time (local days), the first
+ * `days` days: each day's first and last payday and how many land that day.
+ */
+export function paydayDays(p: PlanPerson, from: number, to: number, days: number): { first: number; last: number; count: number }[] {
+  const out: { first: number; last: number; count: number }[] = [];
+  let after = from;
+  while (out.length < days) {
+    const [first] = paydaysOf(p, after, to, 1);
+    if (first === undefined) break;
+    const dayEnd = Math.min(to, nextMidnight(first) - 1);
+    const count = paydayCount(p, after, dayEnd);
+    out.push({ first, last: first + (count - 1) * p.periodMs, count });
+    after = dayEnd;
   }
   return out;
 }
@@ -89,7 +125,7 @@ export const HOLD_AHEAD_MS = 140_000;
 
 /** Everyone's pay owed at `t` if nobody collects first: what's owed now plus each payday in (now, t]. */
 export function owedAt(people: PlanPerson[], now: number, t: number): PlanPerson[] {
-  return people.map((p) => ({ ...p, owed: p.owed + p.amount * BigInt(paydaysOf(p, now, t).length) }));
+  return people.map((p) => ({ ...p, owed: p.owed + p.amount * BigInt(paydayCount(p, now, t)) }));
 }
 
 /**
@@ -127,14 +163,15 @@ export function needAt(people: PlanPerson[], feeBps: number, now: number, t: num
  */
 export function upcoming(people: PlanPerson[], balance: bigint, feeBps: number, now: number, count = 4): UpcomingPayday[] {
   const days = new Map<string, { date: number; last: number; pay: bigint; fee: bigint; people: string[] }>();
+  // The team's first `count` paydays are among each person's first `count` days.
   for (const p of people)
-    for (const t of paydaysOf(p, now, now + 400 * DAY)) {
-      const k = dayKey(t);
-      const d = days.get(k) ?? { date: t, last: t, pay: 0n, fee: 0n, people: [] };
-      d.date = Math.min(d.date, t);
-      d.last = Math.max(d.last, t);
-      d.pay += p.amount;
-      d.fee += protocolFee(p.amount, feeBps);
+    for (const { first, last, count: n } of paydayDays(p, now, now + 400 * DAY, count)) {
+      const k = dayKey(first);
+      const d = days.get(k) ?? { date: first, last, pay: 0n, fee: 0n, people: [] };
+      d.date = Math.min(d.date, first);
+      d.last = Math.max(d.last, last);
+      d.pay += p.amount * BigInt(n);
+      d.fee += protocolFee(p.amount, feeBps) * BigInt(n);
       d.people.push(p.name || p.address);
       days.set(k, d);
     }

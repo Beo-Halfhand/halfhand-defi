@@ -1,47 +1,74 @@
 // "Payment history": every funding, every pay collected and every change, read
 // from public chain data, each with its own receipt. Filter by team member and
 // type; export CSV (a spreadsheet or an accountant) or JSON.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Connected } from "../App";
 import { plainError } from "../lib/errors";
 import { download } from "../lib/ics";
 import { payday } from "../lib/payday";
 import { publicWallet } from "../lib/people";
-import { exportName, KIND_LABEL, PERIODS, periodRange, toCsv, toJson, yearToDate, type Activity, type ActivityKind, type Period } from "../lib/records";
-import { useSync } from "../lib/sync";
+import type { ReadProblem } from "../lib/activity";
+import { exportName, KIND_LABEL, PERIODS, periodRange, readSince, toCsv, toJson, yearToDate, type Activity, type ActivityKind, type Period } from "../lib/records";
+import { newestOnly, useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
 import { Chip, Notice, VerifyLink, type ChipTone } from "../ui";
 
 const KIND_TONE: Record<ActivityKind, ChipTone> = { funding: "green", collected: "blue", change: "grey" };
 const date = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
+/** Why the list may be short, in plain words, and what to do. */
+const SHORT_BECAUSE: Record<ReadProblem, string> = {
+  quota:
+    "The chain data provider's daily request limit is used up, so this list is missing some transactions. It shows what was read, and exports hold only that. Try again tomorrow: the limit resets at midnight UTC.",
+  rate: "The chain data provider is limiting requests right now, so this list is missing some transactions. It shows what was read, and exports hold only that. Wait a minute, then press Refresh.",
+  failed: "The chain data provider kept failing, so this list may be missing transactions. It shows what was read, and exports hold only that. Press Refresh to try again.",
+  missing: "Some of the newest transactions can't be read yet (the provider can be a block behind), so they aren't shown. Press Refresh in a minute.",
+  cap: "A payroll here has more than 5,000 transactions: this list and its exports hold only the newest 5,000. Older ones are on chain.",
+};
+
 export default function History({ conn }: { conn: Connected | null }) {
   const [items, setItems] = useState<Activity[] | null>(null);
   const [scope, setScope] = useState<"team" | "mine" | "none">("team");
   const [complete, setComplete] = useState(true);
+  const [problem, setProblem] = useState<ReadProblem | null>(null);
+  const [loading, setLoading] = useState(false);
   const [period, setPeriod] = useState<Period>("all");
   const [err, setErr] = useState<string | null>(null);
   const [member, setMember] = useState("all");
   const [kind, setKind] = useState<"all" | ActivityKind>("all");
 
+  // A period other than all time reads only back to its start (and this year, for the year's totals).
+  const since = readSince(period, new Date());
+  // Only the newest read sets the screen: one started before a Refresh, a wallet change or a new period is dropped.
+  const reads = useRef(newestOnly());
+  // What's shown stays (and its filters work) while a new read runs; another wallet starts empty.
   const load = () => {
+    const newest = reads.current.start();
     setErr(null);
-    setItems(null);
+    setLoading(true);
     payday
-      .history(conn?.wallet ?? null)
+      .history(conn?.wallet ?? null, { since })
       .then((h) => {
+        if (!newest()) return;
         setItems(h.items);
         setScope(h.scope);
         setComplete(h.complete);
+        setProblem(h.problem);
       })
       .catch((e) => {
+        if (!newest()) return;
         setErr(plainError(e));
         setItems([]);
+      })
+      .finally(() => {
+        if (newest()) setLoading(false);
       });
   };
   const { version } = useSync();
-  useEffect(load, [version, conn]);
+  useEffect(() => setItems(null), [conn]);
+  useEffect(load, [version, conn, since]);
+  useEffect(() => () => reads.current.stop(), []);
 
   const members = useMemo(() => {
     const m = new Map<string, string>();
@@ -61,7 +88,7 @@ export default function History({ conn }: { conn: Connected | null }) {
         <div className="head-actions">
           <button className="btn btn-small" disabled={!shown.length} onClick={() => download(`${name}.csv`, toCsv(shown), "text/csv")}>Export CSV</button>
           <button className="btn btn-small" disabled={!shown.length} onClick={() => download(`${name}.json`, toJson(shown), "application/json")}>Export JSON</button>
-          <button className="btn btn-small btn-ghost" onClick={load}>Refresh</button>
+          <button className="btn btn-small btn-ghost" disabled={loading} onClick={load}>{loading ? "Reading…" : "Refresh"}</button>
         </div>
       </div>
       <p className="muted small">
@@ -109,23 +136,21 @@ export default function History({ conn }: { conn: Connected | null }) {
       )}
 
       {err && <Notice tone="error">{err}</Notice>}
-      {items && !complete && (
-        <Notice tone="warn">A payroll here has more than 5,000 payments: this list and its exports hold only the newest 5,000. Older ones are on chain.</Notice>
-      )}
-      {items === null && <p className="muted">Loading…</p>}
-      {items?.length === 0 && !err && scope === "none" && (
+      {items && !complete && !loading && <Notice tone="warn">{SHORT_BECAUSE[problem ?? "failed"]}</Notice>}
+      {(items === null || (loading && shown.length === 0)) && <p className="muted">Loading…</p>}
+      {items?.length === 0 && !err && !loading && complete && scope === "none" && (
         <div className="empty">
           <strong>No payments yet.</strong>
           Connect your wallet to see your team's payments, or your own pay if you're a team member.
         </div>
       )}
-      {items?.length === 0 && !err && scope !== "none" && (
+      {items?.length === 0 && !err && !loading && complete && scope !== "none" && (
         <div className="empty">
           <strong>No payments yet.</strong>
           When your team adds funds or someone collects pay, it shows here with its own public receipt.
         </div>
       )}
-      {items && items.length > 0 && shown.length === 0 && <p className="muted">Nothing matches these filters.</p>}
+      {items && items.length > 0 && shown.length === 0 && !loading && <p className="muted">Nothing matches these filters.</p>}
       {shown.length > 0 && (
         <table className="data">
           <thead>

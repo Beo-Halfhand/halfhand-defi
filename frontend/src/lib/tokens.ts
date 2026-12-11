@@ -36,7 +36,10 @@ export const tokenByUnit = (unit: string): Token =>
       ? tokenById("usdcx")
       : { id: "usdcx", label: "Other token", blurb: "", unit, decimals: 0, dollars: false };
 
-/** Base units → "$1,250.00" or "1,250 ADA". */
+/** What a non-dollar amount is counted in: ADA, or "units" of a token the app doesn't know. */
+export const coinName = (token: Token) => (token.unit === "lovelace" ? "ADA" : "units");
+
+/** Base units → "$1,250.00", "1,250 ADA" or "1,250 units". */
 export function money(amount: bigint, token: Token): string {
   const base = 10n ** BigInt(token.decimals);
   const neg = amount < 0n;
@@ -45,14 +48,15 @@ export function money(amount: bigint, token: Token): string {
   const fracRaw = (a % base).toString().padStart(token.decimals, "0");
   if (token.dollars) return `${neg ? "-" : ""}$${whole}.${fracRaw.slice(0, 2)}`;
   const frac = fracRaw.replace(/0+$/, "");
-  return `${neg ? "-" : ""}${whole}${frac ? "." + frac : ""} ADA`;
+  return `${neg ? "-" : ""}${whole}${frac ? "." + frac : ""} ${coinName(token)}`;
 }
 
 /** "500" or "12.5" → base units, or null if it isn't a positive amount. */
 export function parseMoney(text: string, token: Token): bigint | null {
   const t = text.trim().replace(/^\$/, "").replace(/,/g, "");
-  const max = token.dollars ? 2 : token.decimals;
-  if (!new RegExp(`^\\d+(\\.\\d{1,${max}})?$`).test(t)) return null;
+  // Dollars take cents; anything else its own decimals. A token with none takes whole numbers only.
+  const max = Math.min(token.dollars ? 2 : token.decimals, token.decimals);
+  if (!new RegExp(max > 0 ? `^\\d+(\\.\\d{1,${max}})?$` : "^\\d+$").test(t)) return null;
   const [w, f = ""] = t.split(".");
   const v = BigInt(w) * 10n ** BigInt(token.decimals) + BigInt(f.padEnd(token.decimals, "0"));
   return v > 0n ? v : null;
@@ -69,4 +73,18 @@ export function moneyUp(amount: bigint, token: Token): string {
   const a = neg ? -amount : amount;
   const r = ((a + step - 1n) / step) * step;
   return money(neg ? -r : r, token);
+}
+
+/**
+ * Base units → what to type in an amount box ("1234.56" dollars, "1235" ADA),
+ * rounded up to what the box takes (a cent, or a whole coin), so a pick
+ * always covers. Uses the token's own decimals (0 for a token the app doesn't know).
+ */
+export function plainUnitsUp(units: bigint, token: Token): string {
+  const shown = token.dollars ? Math.min(2, token.decimals) : 0;
+  const step = 10n ** BigInt(token.decimals - shown);
+  const up = (units + step - 1n) / step;
+  if (shown === 0) return `${up}`;
+  const b = 10n ** BigInt(shown);
+  return `${up / b}.${String(up % b).padStart(shown, "0")}`;
 }

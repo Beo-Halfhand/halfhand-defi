@@ -9,7 +9,11 @@ export const provider = new BlockfrostProvider("/chain");
 export async function chainGet<T = unknown>(path: string): Promise<T | null> {
   const res = await fetch(`/chain/${path.replace(/^\//, "")}`);
   if (res.status === 404) return null;
-  if (!res.ok) throw Object.assign(new Error(`Provider returned ${res.status}`), { status: res.status });
+  if (!res.ok) {
+    // "Retry-After: 2" (seconds), if the provider says when to ask again (lib/paced.ts honours it).
+    const after = Number(res.headers.get("retry-after"));
+    throw Object.assign(new Error(`Provider returned ${res.status}`), { status: res.status, retryAfterMs: Number.isFinite(after) && after > 0 ? after * 1000 : undefined });
+  }
   return (await res.json()) as T;
 }
 

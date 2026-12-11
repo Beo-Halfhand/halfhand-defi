@@ -93,7 +93,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     await expect(page.locator("table.data tbody tr", { hasText: "Alex Rivera" }).first()).toContainText("$1,200.00");
     const lines = csv.trim().split(/\r?\n/);
     expect(lines[0]).toBe("date,time,utcOffset,type,what,payroll,member,memberWallet,amount,fee,currency,transaction,receipt");
-    // Dates in the viewer's local time, with the offset (review M2).
+    // Dates in the viewer's local time, with the offset.
     expect(lines[1]).toMatch(/^\d{4}-\d{2}-\d{2},\d{2}:\d{2},[+-]\d{2}:\d{2},/);
     const alex = lines.find((l) => l.includes("Alex Rivera") && l.includes("Collected pay"));
     expect(alex, csv).toBeTruthy();

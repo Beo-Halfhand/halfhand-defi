@@ -1,7 +1,8 @@
-import { deserializeAddress } from "@meshsdk/core";
+import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+import type { Payee } from "payday-off-chain";
 import { describe, expect, it } from "vitest";
 
-import { actionToken, approverAddress, approverShown, defaultPayrollId, distinctNames, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls, pickerLabels } from "./payrolls";
+import { aheadOfYou, walletKey, actionToken, approverAddress, approverShown, defaultPayrollId, distinctNames, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls, pickerLabels } from "./payrolls";
 
 const ME = "ab".repeat(28);
 const STRANGER = "cd".repeat(28);
@@ -113,5 +114,39 @@ describe("telling payrolls apart (header picker, My pay)", () => {
     ]);
     expect(labels).toEqual(["Northwind Studio", NOT_MINE_LABEL, `${NOT_MINE_LABEL} (2)`]);
     expect(labels.some((l) => l.includes("addr"))).toBe(false);
+  });
+});
+
+// My pay's "N people are paid ahead of you" left out someone whose stop is
+// still to come (they keep earning until then and are paid first), and counted
+// the same wallet's own earlier place on the payroll as someone else.
+describe("paid ahead of you", () => {
+  const DAY = 86_400_000;
+  const NOW = 1_800_000_000_000;
+  const addr = (k: string, stake?: string) => serializeAddressObj(pubKeyAddress(k.repeat(28), stake?.repeat(28)), 0);
+  const payee = (k: string, over: Partial<Payee> = {}): Payee => ({ address: addr(k), amount: 100n, start: NOW - 20 * DAY, period: 7 * DAY, claimed: 0n, end: null, ...over });
+  it("counts someone still paid, someone whose stop is still to come, and someone stopped but owed", () => {
+    const list = [
+      payee("11"), // paid, no stop
+      payee("22", { end: NOW + 3 * DAY, claimed: 200n }), // Stopping: nothing owed today, but earns until then
+      payee("33", { end: NOW - DAY }), // stopped, two weeks owed
+      payee("44"), // me
+    ];
+    expect(aheadOfYou(list, 3, NOW)).toBe(3);
+  });
+  it("leaves out someone stopped with nothing owed and no payday before the stop", () => {
+    expect(aheadOfYou([payee("33", { end: NOW - DAY, claimed: 200n }), payee("44")], 1, NOW)).toBe(0);
+    // Stop pay's own stop: about two minutes ahead, no payday in it.
+    expect(aheadOfYou([payee("33", { end: NOW + 120_000, claimed: 200n }), payee("44")], 1, NOW)).toBe(0);
+  });
+  it("doesn't count this wallet's own earlier place, even with a different stake part", () => {
+    const me = payee("44");
+    const meAgain = { ...payee("44"), address: addr("44", "55") };
+    expect(aheadOfYou([payee("11"), meAgain, me], 2, NOW)).toBe(1);
+  });
+  it("walletKey: the signing key, the same with or without a stake part; not an address stands for itself", () => {
+    expect(walletKey(addr("44"))).toBe("44".repeat(28));
+    expect(walletKey(addr("44", "55"))).toBe("44".repeat(28));
+    expect(walletKey("  not an address ")).toBe("not an address");
   });
 });
