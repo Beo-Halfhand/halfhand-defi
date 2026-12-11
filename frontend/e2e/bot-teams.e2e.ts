@@ -169,12 +169,12 @@ test("teams walk-through: two payrolls, one from a 20-person CSV, a member on bo
   let fundN = 0n;
   await bot.step("add funds to each with its own \"What's ready now\"", async () => {
     fundL = await fundReadyNow(bot, page, sum(owedL));
-    expect(await bot.tile("tile-balance")).toBe(usd(fundL));
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fundL), { timeout: 30_000 });
     await bot.pick("Northwind Studio");
     fundN = await fundReadyNow(bot, page, sum(owedN));
-    expect(await bot.tile("tile-balance")).toBe(usd(fundN));
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fundN), { timeout: 30_000 });
     await bot.pick("Lakeside Café");
-    expect(await bot.tile("tile-balance")).toBe(usd(fundL));
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fundL), { timeout: 30_000 });
   });
 
   // Alex works in their own browser: it never saw the lead's team names (they live in the lead's browser only).
@@ -233,10 +233,10 @@ test("teams walk-through: two payrolls, one from a 20-person CSV, a member on bo
     const feeL = protocolFee(alexL, FEE_BPS) + protocolFee(earned(maya), FEE_BPS);
     await bot.pick("Lakeside Café");
     await expect(page.getByTestId("tile-paid").locator(".tile-value")).toHaveText(usd(paidL), { timeout: 30_000 });
-    expect(await bot.tile("tile-balance")).toBe(usd(fundL - paidL - feeL));
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fundL - paidL - feeL), { timeout: 30_000 });
     await bot.pick("Northwind Studio");
     await expect(page.getByTestId("tile-paid").locator(".tile-value")).toHaveText(usd(owedN[0]), { timeout: 30_000 });
-    expect(await bot.tile("tile-balance")).toBe(usd(fundN - owedN[0] - protocolFee(owedN[0], FEE_BPS)));
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fundN - owedN[0] - protocolFee(owedN[0], FEE_BPS)), { timeout: 30_000 });
     const csv = await bot.exportCsv();
     const rows = csv.trim().split(/\r?\n/).slice(1);
     expect(rows.filter((r) => r.includes("Collected pay"))).toHaveLength(3);
@@ -368,7 +368,7 @@ for (const r of runs()) {
       for (const [t, name] of teamNames.entries()) {
         await bot.pick(name);
         await expect(page.getByTestId("tile-paid").locator(".tile-value")).toHaveText(usd(sharedOwed[t]), { timeout: 30_000 });
-        expect(await bot.tile("tile-balance")).toBe(usd(funded[t] - sharedOwed[t] - protocolFee(sharedOwed[t], FEE_BPS)));
+        await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(funded[t] - sharedOwed[t] - protocolFee(sharedOwed[t], FEE_BPS)), { timeout: 30_000 });
       }
     });
     await bot.step("no console errors, no devnet errors", async () => {
@@ -454,7 +454,7 @@ test("teams chaos: switching payrolls in the header while a payment confirms", a
     await bot.pick("North teams-chaos-switch-payroll");
     await expect(page.locator("#add-funds").getByRole("button", { name: /Confirming on chain…|Checking the network…/ })).toBeDisabled();
     await expect(page.locator("#add-funds").getByRole("button", { name: "Add funds" })).toBeEnabled({ timeout: 90_000 });
-    expect(await bot.tile("tile-balance")).toBe("$1,000.00");
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,000.00", { timeout: 30_000 });
     await bot.pick("Lake teams-chaos-switch-payroll");
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,040.00", { timeout: 30_000 });
     expect(sent(bot, before)).toHaveLength(1);

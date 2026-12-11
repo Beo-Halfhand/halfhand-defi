@@ -36,7 +36,7 @@ test("chaos: double-click Add funds sends one payment", async ({ page }) => {
     await card.getByRole("button", { name: "Add funds" }).dblclick();
     await bot.settle(card);
     expect(sent(bot, before)).toHaveLength(1);
-    expect(await bot.tile("tile-balance")).toBe("$1,050.00");
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,050.00", { timeout: 30_000 });
   });
   expect(bot.consoleErrors).toEqual([]);
 });
@@ -88,7 +88,7 @@ test("chaos: the wallet switches accounts behind the app's back", async ({ page 
     await card.getByRole("button", { name: "Add funds" }).click();
     await expect(card.locator(".notice-error")).toContainText(/switched accounts/i, { timeout: 30_000 });
     expect(sent(bot, before)).toHaveLength(0);
-    expect(await bot.tile("tile-balance")).toBe("$1,000.00");
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,000.00", { timeout: 30_000 });
   });
   await bot.step("Stop pay while the wallet signs as Alex: refused plainly, nothing sent", async () => {
     const before = bot.bridge.submits.length;

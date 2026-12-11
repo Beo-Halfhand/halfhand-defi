@@ -46,7 +46,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     });
     await expect(page.getByTestId("team-name")).toHaveText("Northwind Studio");
     expect(await bot.tile("tile-owed")).toBe("$3,600.00");
-    expect(await bot.tile("tile-balance")).toBe("$0.00");
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$0.00", { timeout: 30_000 });
     await expect(page.getByTestId("strip")).toContainText("Add funds");
   });
 
@@ -68,7 +68,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
 
   await bot.step("add funds: $9,000", async () => {
     await bot.addFunds("9000");
-    expect(await bot.tile("tile-balance")).toBe("$9,000.00");
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$9,000.00", { timeout: 30_000 });
   });
 
   await bot.step("Alex signs in on their own wallet: $1,200 ready, collects it; their screen updates", async () => {
@@ -84,7 +84,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     await bot.connect("approver");
     await bot.tab("Payroll");
     await expect(page.getByTestId("tile-paid").locator(".tile-value")).toHaveText("$1,200.00", { timeout: 30_000 });
-    expect(await bot.tile("tile-balance")).toBe("$7,794.00");
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$7,794.00", { timeout: 30_000 });
     await expect(bot.memberRow("Alex Rivera")).toContainText("$1,200.00");
   });
 
@@ -142,7 +142,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     // Nothing was sent, so its time window closes and the app says it didn't go through.
     await expect(page.getByText(/Your last payment didn't go through/)).toBeVisible({ timeout: 300_000 });
     await expect(card.getByRole("button", { name: "Add funds" })).toBeEnabled();
-    expect(await bot.tile("tile-balance")).toBe(balance);
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(balance, { timeout: 30_000 });
     bot.bridge.holdSubmits = false;
   }, "the bridge answers the submit but never passes it to the devnet");
 

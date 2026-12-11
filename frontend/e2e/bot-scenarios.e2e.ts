@@ -107,7 +107,7 @@ for (const sc of scenarios()) {
         expect(fund).toBeGreaterThanOrEqual(owedTotal + fees.reduce((a, b) => a + b, 0n));
       }
       await bot.addFunds(plain(fund));
-      expect(await bot.tile("tile-balance")).toBe(usd(fund));
+      await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fund), { timeout: 30_000 });
       // Funded with the app's own amount, nobody is left waiting.
       if (owedTotal > 0n) await expect(page.getByText("Waiting for funds", { exact: true })).toHaveCount(0);
     });
@@ -166,7 +166,7 @@ for (const sc of scenarios()) {
       await bot.connect("approver");
       await bot.tab("Payroll");
       await expect(page.getByTestId("tile-paid").locator(".tile-value")).toHaveText(usd(paid), { timeout: 30_000 });
-      expect(await bot.tile("tile-balance")).toBe(usd(fund - paid - fee));
+      await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(usd(fund - paid - fee), { timeout: 30_000 });
       const csv = await bot.exportCsv();
       const rows = csv.trim().split(/\r?\n/).slice(1);
       expect(rows.filter((r) => r.includes("Collected pay")).length).toBe(collectors.length);
