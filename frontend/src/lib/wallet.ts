@@ -44,18 +44,21 @@ export async function checkPreprod(wallet: BrowserWallet): Promise<NetworkVerdic
   return { ok: true };
 }
 
-export type Balance = { lovelace: bigint; dollars: bigint };
+/** ADA, the payroll dollar (pdUSD / USDCx) and USDM, in base units. */
+export type Balance = { lovelace: bigint; dollars: bigint; usdm: bigint };
 
-/** Sum what a list of UTxOs holds: ADA, and the payroll dollar (`dollarUnit`). */
-export function sumBalance(utxos: { output: { amount: { unit: string; quantity: string }[] } }[], dollarUnit: string): Balance {
+/** Sum what a list of UTxOs holds: ADA, the payroll dollar (`dollarUnit`) and USDM (`usdmUnit`). */
+export function sumBalance(utxos: { output: { amount: { unit: string; quantity: string }[] } }[], dollarUnit: string, usdmUnit = ""): Balance {
   let lovelace = 0n;
   let dollars = 0n;
+  let usdm = 0n;
   for (const u of utxos)
     for (const a of u.output.amount) {
       if (a.unit === "lovelace") lovelace += BigInt(a.quantity);
       else if (dollarUnit && a.unit === dollarUnit) dollars += BigInt(a.quantity);
+      else if (usdmUnit && a.unit === usdmUnit) usdm += BigInt(a.quantity);
     }
-  return { lovelace, dollars };
+  return { lovelace, dollars, usdm };
 }
 
 /**
@@ -67,11 +70,12 @@ export async function walletBalance(
   wallet: Pick<BrowserWallet, "getChangeAddress" | "getUsedAddresses">,
   fetchAt: (address: string) => Promise<{ output: { amount: { unit: string; quantity: string }[] } }[]>,
   dollarUnit: string,
+  usdmUnit = "",
 ): Promise<Balance> {
   const used = await wallet.getUsedAddresses().catch(() => [] as string[]);
   const addresses = [...new Set([await wallet.getChangeAddress(), ...used])];
   const all = (await Promise.all(addresses.map(fetchAt))).flat();
-  return sumBalance(all, dollarUnit);
+  return sumBalance(all, dollarUnit, usdmUnit);
 }
 
 /** The account each connected wallet showed when the person connected it. */

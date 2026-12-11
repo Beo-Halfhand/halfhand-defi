@@ -1,0 +1,15 @@
+{
+  "label": "USDM (test)",
+  "issuer": "Moneta (tUSDM, test version of USDM on Preprod)",
+  "unit": "e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c90014df10745553444d",
+  "policyId": "e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c9",
+  "assetNameHex": "0014df10745553444d",
+  "ticker": "tUSDM",
+  "decimals": 6,
+  "decimalsReadFrom": {
+    "note": "CIP-68 reference token (label 100) inline datum, key 'decimals'. Read on Preprod 2026-12-11.",
+    "referenceUnit": "e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c9000643b0745553444d",
+    "referenceUtxo": "d137f39e5b214a4a9505e5f7f8c53dc9f4dd09a30d032452f58d0451f232c0c2#2"
+  },
+  "getSome": "https://tusdm.moneta.global/"
+}

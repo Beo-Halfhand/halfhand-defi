@@ -8,7 +8,7 @@ import { DEMO_ADDRESS, demoMode, launching, payday, paymentsLive, resumeUnclearS
 import { defaultPayrollId, pickerLabels } from "./lib/payrolls";
 import { shortAddress } from "./lib/people";
 import { useSync, type Outcome } from "./lib/sync";
-import { money, tokenById } from "./lib/tokens";
+import { dollarTag, money, TOKENS, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, rememberAccount, type Balance, type WalletInfo } from "./lib/wallet";
 import History from "./screens/PaymentHistory";
 import MyPayScreen from "./screens/MyPay";
@@ -92,7 +92,7 @@ export default function App() {
     let live = true;
     payday
       .balance(conn.wallet)
-      .catch(async () => ({ lovelace: BigInt(await conn.wallet.getLovelace()), dollars: 0n }))
+      .catch(async () => ({ lovelace: BigInt(await conn.wallet.getLovelace()), dollars: 0n, usdm: 0n }))
       .then((b) => live && setBalance(b))
       .catch(() => undefined);
     return () => {
@@ -233,7 +233,13 @@ export default function App() {
                 <span className="muted small" data-testid="wallet-balance">
                   {conn.name} · {shortAddress(conn.address)} ·{" "}
                   {balance
-                    ? money(balance.lovelace, tokenById("ada")) + (balance.dollars > 0n ? ` · ${money(balance.dollars, tokenById("usdcx"))}` : "")
+                    ? [
+                        money(balance.lovelace, tokenById("ada")),
+                        ...TOKENS.filter((t) => t.dollars)
+                          .map((t) => ({ t, held: t.id === "usdm" ? balance.usdm : balance.dollars }))
+                          .filter(({ held }) => held > 0n)
+                          .map(({ t, held }) => `${money(held, t)} ${dollarTag(t)}`),
+                      ].join(" · ")
                     : "reading balance…"}
                 </span>
               </div>

@@ -14,6 +14,13 @@ import { blankRow, MAX_NAME, newRow, rowErrors, toPerson, type Row } from "./set
 import { type Frequency } from "./schedule";
 import type { Token } from "./tokens";
 
+/** "1200 USDM" → "1200" when USDM is this payroll's money; anything else stays (and fails as an amount). */
+function stripTicker(text: string, token: Token): string {
+  const names = (token.aliases ?? [token.ticker.toLowerCase()]).map((a) => a.replace(/[^a-z0-9]/g, "")).filter(Boolean);
+  const m = text.match(/^(.*?)\s*([a-z][a-z0-9]*)$/i);
+  return m && names.includes(m[2].toLowerCase()) ? m[1] : text;
+}
+
 export const COLUMNS_TEXT = "name, wallet address, amount, how often, start date";
 /** A team list is a few KB; anything far bigger isn't one. */
 export const MAX_IMPORT_BYTES = 100_000;
@@ -202,8 +209,8 @@ export function importRows(text: string, token: Token, existing: Row[], now = Da
     const freq = frequencyFrom(freqText);
     const startText = at("start");
     const start = dateFrom(startText, now);
-    // "1200 pdUSD" or "250 ADA": the ticker of the payroll's own money may ride along.
-    const amount = at("amount").replace(token.dollars ? /\s*(pdusd|usdcx|usdc|usd)$/i : /\s*ada$/i, "");
+    // "1200 pdUSD", "1200 USDM" or "250 ADA": the name of the payroll's own money may ride along (not another money's).
+    const amount = stripTicker(at("amount"), token);
     const row = newRow({ name, address: at("address"), amount, freq: freq ?? "weekly", start: start ?? "" });
     lineOf.set(row.key, rec.line);
     fresh.push(row);

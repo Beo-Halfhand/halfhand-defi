@@ -6,7 +6,7 @@ import { exportName, periodRange, readSince, toCsv, toJson, utcOffset, yearToDat
 import type { Token } from "./tokens";
 
 const DAY = 86_400_000;
-const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "pd", decimals: 6, dollars: true };
+const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "pd", decimals: 6, dollars: true, ticker: "pdUSD" };
 const $ = (d: number) => BigInt(Math.round(d * 100)) * 10_000n;
 const NOW = Date.UTC(2026, 11, 10, 12);
 
@@ -22,7 +22,7 @@ describe("records: CSV and JSON exports", () => {
     expect(head).toBe("date,time,utcOffset,type,what,payroll,member,memberWallet,amount,fee,currency,transaction,receipt");
     const d = new Date(NOW);
     const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")},${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")},${utcOffset(NOW)}`;
-    expect(row).toBe(`${local},Pay collected,Collected pay,Northwind Studio,Alex Rivera,addr_test1alex,100.00,0.50,USD,${"ab".repeat(32)},https://preprod.cardanoscan.io/transaction/${"ab".repeat(32)}`);
+    expect(row).toBe(`${local},Pay collected,Collected pay,Northwind Studio,Alex Rivera,addr_test1alex,100.00,0.50,pdUSD,${"ab".repeat(32)},https://preprod.cardanoscan.io/transaction/${"ab".repeat(32)}`);
   });
   it("quotes commas and quotes, and a typed name can't start a formula", () => {
     const row = toCsv([act({ memberName: '=HYPERLINK("x")', payrollName: "North, Inc" })]).trim().split("\r\n")[1];

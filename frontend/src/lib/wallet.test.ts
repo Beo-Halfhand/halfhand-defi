@@ -10,6 +10,7 @@ describe("wallet balance: what the chain holds, not the wallet's own count", () 
     expect(sumBalance([u([["lovelace", "5000000"]]), u([["lovelace", "9973496742"], [PDUSD, "700000000"], ["ab".repeat(30), "1"]])], PDUSD)).toEqual({
       lovelace: 9_978_496_742n,
       dollars: 700_000_000n,
+      usdm: 0n,
     });
   });
 

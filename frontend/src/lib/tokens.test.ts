@@ -5,8 +5,8 @@ import { claimable, type Payee } from "payday-off-chain";
 import { needAt, todos, type PlanPerson } from "./plan";
 import { money, moneyUp, parseMoney, plainUnitsUp, tokenByUnit, type Token } from "./tokens";
 
-const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "x", decimals: 6, dollars: true };
-const ADA: Token = { id: "ada", label: "ADA", blurb: "", unit: "lovelace", decimals: 6, dollars: false };
+const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "x", decimals: 6, dollars: true, ticker: "pdUSD" };
+const ADA: Token = { id: "ada", label: "ADA", blurb: "", unit: "lovelace", decimals: 6, dollars: false, ticker: "ADA" };
 
 describe("moneyUp: amounts someone must add round up to the cent", () => {
   it("a part-cent rounds up; whole cents stay", () => {
@@ -41,7 +41,7 @@ describe("moneyUp: amounts someone must add round up to the cent", () => {
 // "how much" picks assumed 6 decimals for every token.
 describe("tokens with 0, 2 and 6 decimals", () => {
   const OTHER = tokenByUnit("ff".repeat(28) + "4f54484552");
-  const CENTS: Token = { id: "usdcx", label: "Cents dollar", blurb: "", unit: "c", decimals: 2, dollars: true };
+  const CENTS: Token = { id: "usdcx", label: "Cents dollar", blurb: "", unit: "c", decimals: 2, dollars: true, ticker: "pdUSD" };
   it("a token the app doesn't know has 0 decimals and takes whole numbers", () => {
     expect(OTHER.decimals).toBe(0);
     expect(parseMoney("1200", OTHER)).toBe(1200n);

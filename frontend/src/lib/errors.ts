@@ -1,4 +1,4 @@
-import { money, tokenById } from "./tokens";
+import { money, TOKENS } from "./tokens";
 // Turn whatever a wallet, the provider or Mesh throws into one plain sentence.
 // CIP-30 wallets reject with { code, info }; providers with HTTP statuses;
 // Mesh with Error messages. People should never see a stack trace or "[object Object]".
@@ -107,11 +107,11 @@ function notEnough(err: unknown): string {
     const more = missing === null ? "" : ` About ${(Math.ceil(Number(missing) / 100_000) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 })} ADA more is needed.`;
     return `Your wallet doesn't have enough ADA for this: every transaction pays a small network fee in ADA, and some ADA travels with each payment.${more} Nothing was sent.`;
   }
-  if (d.unit && d.unit === tokenById("usdcx").unit) {
-    const t = tokenById("usdcx");
+  const t = d.unit ? TOKENS.find((k) => k.dollars && k.unit === d.unit) : undefined;
+  if (t) {
     const has = available === null ? "" : ` It has ${money(available, t)}`;
     const short = missing === null ? "" : `${has ? "; " : " "}${money(missing, t)} more is needed`;
-    return `Your wallet doesn't have enough dollars for this.${has}${short}. Nothing was sent.`;
+    return `Your wallet doesn't have enough ${t.ticker} for this.${has}${short}. Nothing was sent.`;
   }
   return "Your wallet doesn't have enough of this currency for that. Nothing was sent.";
 }

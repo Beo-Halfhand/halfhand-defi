@@ -18,11 +18,12 @@ import { actionToken, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { ImportPeople } from "./ImportPeople";
 import { refreshAll } from "../lib/sync";
-import { coinName, money, moneyUp, parseMoney, plainUnitsUp, TOKENS, tokenById, type Token } from "../lib/tokens";
+import { coinName, dollarTag, money, moneyUp, parseMoney, plainUnitsUp, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { MAX_FEE_BPS } from "payday-off-chain";
 import { Avatar, Chip, Choice, Field, Notice, Tile, useAction, VerifyLink } from "../ui";
 
 const needWallet = "Connect your wallet first.";
+const USDM = TOKENS.find((t) => t.id === "usdm");
 const DAY = 86_400_000;
 const monthDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
@@ -340,7 +341,7 @@ function Tiles({ payroll, fee, now }: { payroll: Payroll; fee: Fee; now: number 
   const t = payroll.token;
   return (
     <div className="tiles">
-      <Tile testId="tile-balance" label="Balance" value={money(payroll.balance, t)} sub={!fee.known ? "Fee not read yet" : coversDays(planPeople(payroll), payroll.balance, feeBps, now) ? "Covers the next 30 days" : "Less than 30 days of pay"} />
+      <Tile testId="tile-balance" label={dollarTag(t) ? `Balance (${dollarTag(t)})` : "Balance"} value={money(payroll.balance, t)} sub={!fee.known ? "Fee not read yet" : coversDays(planPeople(payroll), payroll.balance, feeBps, now) ? "Covers the next 30 days" : "Less than 30 days of pay"} />
       <Tile testId="tile-owed" label="Owed now" value={money(owed, t)} sub="Ready to collect" />
       <Tile testId="tile-paid" label="Paid to date" value={money(paid, t)} sub="Collected by the team" />
       <Tile testId="tile-next" label="Next payday" value={next ? dayLabel(next.date) : "None"} sub={!next ? "No one scheduled" : fee.known ? `${money(next.due, t)} due` : "Due amount after the fee is read"} />
@@ -605,7 +606,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
             if (!conn) throw new Error(needWallet);
             if (!payroll) throw new Error("Set up your payroll first.");
             rememberName(address.trim(), name);
-            const hash = await payday.addPerson(conn.wallet, payroll.id, { address: address.trim(), amount: value!, periodMs: ms, start: startMs, approvalsNeeded: payroll.approvalsNeeded });
+            const hash = await payday.addPerson(conn.wallet, payroll.id, { address: address.trim(), amount: value!, periodMs: ms, start: startMs, approvalsNeeded: payroll.approvalsNeeded, token: payroll.token });
             onChange();
             return hash;
           });
@@ -745,7 +746,7 @@ function Switcher({ list, openId, onOpen }: { list: Payroll[]; openId: string | 
             <tr key={p.id}>
               <td className="cell-main">
                 <strong>{p.mine ? p.name : NOT_MINE_LABEL}</strong>
-                <span className="member-addr" style={{ fontFamily: "inherit" }}>{p.approvalsNeeded} of {p.approvers.length} approve · {money(p.balance, p.token)}</span>
+                <span className="member-addr" style={{ fontFamily: "inherit" }}>{p.approvalsNeeded} of {p.approvers.length} approve · {money(p.balance, p.token)}{dollarTag(p.token) && ` ${dollarTag(p.token)}`}</span>
               </td>
               <td className="actions-cell">
                 {p.id === openId ? <span className="muted small">Showing</span> : <button type="button" className="btn btn-small" onClick={() => onOpen(p.id)}>Open</button>}
@@ -775,6 +776,12 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
       <p className="muted">
         This demo runs on Cardano's test network and pays in pdUSD, a test dollar with no value. Get {dollars.toLocaleString("en-US")} for this wallet to add funds to a payroll, once a day.
       </p>
+      {USDM && (
+        <p className="muted small" data-testid="usdm-source">
+          Paying in USDM instead? Its test version ({USDM.ticker}) comes from Moneta, not from this button:{" "}
+          <a href="https://tusdm.moneta.global/" target="_blank" rel="noopener noreferrer">tusdm.moneta.global</a>.
+        </p>
+      )}
       <button
         type="button"
         className="btn"

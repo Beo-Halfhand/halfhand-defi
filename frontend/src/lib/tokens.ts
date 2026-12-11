@@ -1,9 +1,11 @@
 // The money a team pays in. A stablecoin is shown as dollars; ADA as ADA.
 // The USDCx unit (policy id + asset name) comes from .env (USDCX_UNIT) so the
-// app can point at whichever USDCx issuance exists on Preprod.
+// app can point at whichever USDCx issuance exists on Preprod. USDM (Moneta's
+// dollar; tUSDM on Preprod) comes from deployments/preprod.usdm.json, with the
+// decimals its issuer put on chain. One payroll pays in one of these.
 
 export type Token = {
-  id: "usdcx" | "ada";
+  id: "usdcx" | "usdm" | "ada";
   label: string;
   /** What people see next to the choice. */
   blurb: string;
@@ -11,7 +13,31 @@ export type Token = {
   unit: string;
   decimals: number;
   dollars: boolean;
+  /** Its short name, as on chain: "pdUSD", "tUSDM", "ADA". Names the money in files and next to "$" amounts. */
+  ticker: string;
+  /** What a spreadsheet may write after an amount in this money ("1200 pdUSD"), lower case. */
+  aliases?: string[];
+  /** Its issuer keeps its decimals on chain (CIP-68) and may change them: read them again before moving any (lib/tokenCheck.ts). */
+  decimalsOnChain?: boolean;
 };
+
+/** The USDM choice for a build's USDM settings, or null when USDM is off. */
+export function usdmToken(cfg: { unit: string; decimals: number; ticker: string } | null, isTest = true): Token | null {
+  if (!cfg || !cfg.unit) return null;
+  return {
+    id: "usdm",
+    label: isTest ? "US dollars (USDM, test version)" : "US dollars (USDM)",
+    blurb: isTest ? "Moneta's USDM, test version on Preprod (tUSDM). Get some from Moneta's test airdrop." : "Moneta's USDM: $1 stays $1.",
+    unit: cfg.unit,
+    decimals: cfg.decimals,
+    dollars: true,
+    ticker: cfg.ticker,
+    aliases: ["usdm", "tusdm", "usd"],
+    decimalsOnChain: true,
+  };
+}
+
+const USDM = usdmToken(__USDM__);
 
 export const TOKENS: Token[] = [
   {
@@ -22,8 +48,11 @@ export const TOKENS: Token[] = [
     unit: __USDCX_UNIT__,
     decimals: 6,
     dollars: true,
+    ticker: __DOLLAR_IS_TEST__ ? "pdUSD" : "USDCx",
+    aliases: ["pdusd", "usdcx", "usdc", "usd"],
   },
-  { id: "ada", label: "ADA", blurb: "Cardano's own currency. Its price moves.", unit: "lovelace", decimals: 6, dollars: false },
+  ...(USDM ? [USDM] : []),
+  { id: "ada", label: "ADA", blurb: "Cardano's own currency. Its price moves.", unit: "lovelace", decimals: 6, dollars: false, ticker: "ADA", aliases: ["ada"] },
 ];
 
 export const tokenById = (id: Token["id"]) => TOKENS.find((t) => t.id === id)!;
@@ -32,9 +61,10 @@ export const tokenById = (id: Token["id"]) => TOKENS.find((t) => t.id === id)!;
 export const tokenByUnit = (unit: string): Token =>
   unit === "lovelace" || unit === ""
     ? tokenById("ada")
-    : unit === __USDCX_UNIT__
-      ? tokenById("usdcx")
-      : { id: "usdcx", label: "Other token", blurb: "", unit, decimals: 0, dollars: false };
+    : TOKENS.find((t) => t.unit === unit) ?? { id: "usdcx", label: "Other token", blurb: "", unit, decimals: 0, dollars: false, ticker: "units" };
+
+/** Its short name next to a "$" amount, so a USDM payroll and a pdUSD one never look alike; empty for ADA and unknown tokens (their amounts already say). */
+export const dollarTag = (token: Token) => (token.dollars ? token.ticker : "");
 
 /** What a non-dollar amount is counted in: ADA, or "units" of a token the app doesn't know. */
 export const coinName = (token: Token) => (token.unit === "lovelace" ? "ADA" : "units");

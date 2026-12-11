@@ -73,6 +73,13 @@ const pdusd = devnet ? null : readJson(resolve(__dirname, "../deployments/prepro
 // USDCX_UNIT in .env wins; else the test dollar we minted.
 const dollarUnit = devnet ? devnet.dollarUnit : (process.env.USDCX_UNIT ?? "").trim() || (pdusd?.unit ?? "");
 const dollarIsTest = devnet ? true : !!pdusd && dollarUnit === pdusd.unit;
+// A second dollar a payroll may pay in: Moneta's USDM (on Preprod its test
+// version, tUSDM). Its unit and decimals are public facts read from the chain
+// (the token's CIP-68 reference datum) and kept in deployments/preprod.usdm.json;
+// the app re-reads the decimals before it moves any (lib/tokenCheck.ts).
+// USDM_UNIT=off in .env hides the choice. Never on a devnet build.
+const usdmFile = devnet || (process.env.USDM_UNIT ?? "").trim() === "off" ? null : readJson(resolve(__dirname, "../deployments/preprod.usdm.json"));
+const usdm = usdmFile && typeof usdmFile.unit === "string" && Number.isInteger(usdmFile.decimals) ? { unit: usdmFile.unit, decimals: usdmFile.decimals, ticker: String(usdmFile.ticker ?? "USDM") } : null;
 
 export default defineConfig({
   plugins: [...(devnet ? [] : [faucetPlugin(pdusd, resolve(__dirname, ".."))]), react(), wasm(), nodePolyfills({ include: ["buffer", "crypto", "stream", "util", "events"], globals: { Buffer: true, process: true } })],
@@ -84,6 +91,8 @@ export default defineConfig({
     // The Preprod USDCx asset (policy id + hex name). Public, not a secret.
     __USDCX_UNIT__: JSON.stringify(dollarUnit),
     __DOLLAR_IS_TEST__: JSON.stringify(dollarIsTest),
+    // Moneta's USDM (tUSDM on Preprod): unit, decimals and ticker, or null when off.
+    __USDM__: JSON.stringify(usdm),
     __PAYDAY_RECORD__: JSON.stringify(record),
   },
   resolve: {

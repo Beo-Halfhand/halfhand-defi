@@ -10,6 +10,7 @@ import { aheadOfYou, approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, 
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import type { Activity } from "./records";
+import { assertDecimals } from "./tokenCheck";
 import { tokenByUnit, type Token } from "./tokens";
 import { sameAccount, walletBalance, type Balance } from "./wallet";
 
@@ -201,8 +202,12 @@ function oneApproverOnly(needed: number) {
 // A made-up team for screenshots and the pitch: Northwind Studio. Never real names or handles.
 const DAY = 86_400_000;
 const USD = tokenByUnit(__USDCX_UNIT__ || "demo");
-const EX: Token = { ...USD, dollars: true, decimals: 6 };
-const $ = (d: number) => BigInt(Math.round(d * 100)) * 10_000n;
+const EX: Token = { ...USD, dollars: true, decimals: 6, ticker: USD.dollars ? USD.ticker : "pdUSD" };
+// The second made-up team pays in USDM when this build offers it (its own decimals).
+const EX2: Token = __USDM__ ? tokenByUnit(__USDM__.unit) : EX;
+/** Dollars → base units of `t` (EX unless said). */
+const $ = (d: number, t: Token = EX) => (BigInt(Math.round(d * 100)) * 10n ** BigInt(t.decimals)) / 100n;
+const $2 = (d: number) => $(d, EX2);
 const NOW = Date.now();
 export const DEMO_TEAM = "Northwind Studio";
 /** Clearly not a real address: shown in the header in demo mode. */
@@ -238,18 +243,18 @@ const JORDAN = "addr_test1qdemo0jordan0lee0example0only0j3le";
 const MAYA = "addr_test1qdemo0maya0ortiz0example0only0m5oz";
 const DIEGO = "addr_test1qdemo0diego0alvarez0example0only0d7az";
 const EXAMPLE_PAYROLL_2: Payroll = {
-  id: "demo-2", name: DEMO_TEAM_2, token: EX, balance: $(5210),
+  id: "demo-2", name: DEMO_TEAM_2, token: EX2, balance: $2(5210),
   approvers: ["you"], approverAddresses: [DEMO_ADDRESS], approvalsNeeded: 1, mine: true,
   people: [
-    { index: 0, address: JORDAN, name: "Jordan Lee", amount: $(900), periodMs: 14 * DAY, start: NOW - 30 * DAY, paid: $(900), owed: $(900) },
-    { index: 1, address: MAYA, name: "Maya Ortiz", amount: $(650), periodMs: 7 * DAY, start: NOW - 16 * DAY, paid: $(650), owed: $(650) },
-    { index: 2, address: DIEGO, name: "Diego Alvarez", amount: $(1800), periodMs: 30 * DAY, start: NOW - 12 * DAY, paid: 0n, owed: 0n },
-    { index: 3, address: ALEX, name: "Alex Rivera", amount: $(400), periodMs: 14 * DAY, start: NOW - 15 * DAY, paid: 0n, owed: $(400) },
+    { index: 0, address: JORDAN, name: "Jordan Lee", amount: $2(900), periodMs: 14 * DAY, start: NOW - 30 * DAY, paid: $2(900), owed: $2(900) },
+    { index: 1, address: MAYA, name: "Maya Ortiz", amount: $2(650), periodMs: 7 * DAY, start: NOW - 16 * DAY, paid: $2(650), owed: $2(650) },
+    { index: 2, address: DIEGO, name: "Diego Alvarez", amount: $2(1800), periodMs: 30 * DAY, start: NOW - 12 * DAY, paid: 0n, owed: 0n },
+    { index: 3, address: ALEX, name: "Alex Rivera", amount: $2(400), periodMs: 14 * DAY, start: NOW - 15 * DAY, paid: 0n, owed: $2(400) },
   ],
 };
 const EXAMPLE_PAY: MyPay[] = [
   { payrollId: "demo", index: 0, token: EX, payrollName: DEMO_TEAM, earned: $(3600), paid: $(2400), ready: $(1200), fee: $(6), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 23 * DAY + 28 * DAY, waitingForFunds: false, aheadOfYou: 0, amount: $(1200), periodMs: 7 * DAY },
-  { payrollId: "demo-2", index: 3, token: EX, payrollName: DEMO_TEAM_2, earned: $(400), paid: 0n, ready: $(400), fee: $(2), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 15 * DAY + 28 * DAY, waitingForFunds: false, aheadOfYou: 3, amount: $(400), periodMs: 14 * DAY },
+  { payrollId: "demo-2", index: 3, token: EX2, payrollName: DEMO_TEAM_2, earned: $2(400), paid: 0n, ready: $2(400), fee: $2(2), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 15 * DAY + 28 * DAY, waitingForFunds: false, aheadOfYou: 3, amount: $2(400), periodMs: 14 * DAY },
 ];
 /** In demo mode, `?team=1` shows one payroll only (the one-team screenshots), on My pay too. */
 const demoPayrolls = () => (new URLSearchParams(location.search).get("team") === "1" ? [EXAMPLE_PAYROLL] : [EXAMPLE_PAYROLL, EXAMPLE_PAYROLL_2]);
@@ -257,15 +262,16 @@ const demoPayrolls = () => (new URLSearchParams(location.search).get("team") ===
 export const payday = {
   /** The connected wallet's ADA and dollars, read from the chain. */
   balance: async (w: BrowserWallet): Promise<Balance> => {
-    if (demoMode || !record) return { lovelace: BigInt(await w.getLovelace()), dollars: 0n };
-    return walletBalance(w, (a) => provider.fetchAddressUTxOs(a), __USDCX_UNIT__);
+    if (demoMode || !record) return { lovelace: BigInt(await w.getLovelace()), dollars: 0n, usdm: 0n };
+    return walletBalance(w, (a) => provider.fetchAddressUTxOs(a), __USDCX_UNIT__, __USDM__?.unit ?? "");
   },
 
   /** Set up a payroll; resolves once the chain shows it, with its id (to open it). */
   createPayroll: async (w: BrowserWallet, p: NewPayroll): Promise<{ txHash: string; payrollId: string }> => {
     oneApproverOnly(p.approvalsNeeded);
     await sameAccount(w);
-    if (!p.token.unit) throw new Error("Dollar payroll isn't set up on this server yet (no USDCX_UNIT). Pick ADA, or ask the operator.");
+    if (!p.token.unit) throw new Error(`${p.token.ticker} payroll isn't set up on this server yet (no ${p.token.id === "usdm" ? "USDM unit" : "USDCX_UNIT"}). Pick ADA, or ask the operator.`);
+    await assertDecimals(p.token, chainGet);
     const c = contractFor(w);
     const me = await myKeyHash(w);
     const members = [...new Set(p.approvers.map(keyHashOf))];
@@ -284,8 +290,9 @@ export const payday = {
     return { txHash: await signSendConfirm(built, potId), payrollId: potId };
   },
 
-  addPerson: async (w: BrowserWallet, payrollId: string, p: { address: string; amount: bigint; periodMs: number; start: number; approvalsNeeded: number }) => {
+  addPerson: async (w: BrowserWallet, payrollId: string, p: { address: string; amount: bigint; periodMs: number; start: number; approvalsNeeded: number; token: Token }) => {
     oneApproverOnly(p.approvalsNeeded);
+    await assertDecimals(p.token, chainGet);
     await sameAccount(w);
     const built = await contractFor(w).addPayee(payrollId, { address: p.address, amount: p.amount, period: p.periodMs, start: p.start });
     return signSendConfirm(built, payrollId);
@@ -295,6 +302,7 @@ export const payday = {
   fund: async (w: BrowserWallet, payroll: Payroll, amount: bigint, confirmedNotMine = false) => {
     const blocked = fundBlocked(payroll, confirmedNotMine);
     if (blocked) throw new Error(blocked);
+    await assertDecimals(payroll.token, chainGet);
     await sameAccount(w);
     return signSendConfirm(await contractFor(w).topUp(payroll.id, amount), payroll.id);
   },

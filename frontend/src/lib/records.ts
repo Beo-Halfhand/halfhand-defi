@@ -24,16 +24,23 @@ export type Activity = {
 
 export const KIND_LABEL: Record<ActivityKind, string> = { funding: "Funding", collected: "Pay collected", change: "Change" };
 
-/** Base units → "1250.00" (no symbol, no grouping), for files. */
+/**
+ * Base units → "1250.00" (no symbol, no grouping), for files. Exact, in the
+ * token's own decimals: dollars keep at least the cents, and any part-cent
+ * digits (a 0.5% fee of $84.94 is 0.4247), so a file adds up to the chain.
+ */
 export function plainAmount(a: bigint, t: Token): string {
   const base = 10n ** BigInt(t.decimals);
   const neg = a < 0n ? "-" : "";
   const v = a < 0n ? -a : a;
-  const frac = t.decimals ? "." + (v % base).toString().padStart(t.decimals, "0") : "";
-  return `${neg}${v / base}${t.dollars ? frac.slice(0, 3) : frac}`;
+  let frac = t.decimals ? (v % base).toString().padStart(t.decimals, "0") : "";
+  if (t.dollars) frac = frac.replace(/0+$/, "").padEnd(Math.min(2, t.decimals), "0");
+  return `${neg}${v / base}${frac ? "." + frac : ""}`;
 }
 
-const unitName = (t: Token) => (t.dollars ? "USD" : t.id === "ada" ? "ADA" : t.unit);
+// The money's own short name ("pdUSD", "tUSDM", "ADA"), so an accountant can tell
+// two dollar tokens apart; a token the app doesn't know is named by its unit.
+const unitName = (t: Token) => (t.id === "ada" ? "ADA" : t.dollars ? t.ticker : t.unit);
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // Every date in an export is in the viewer's local time, the same as the

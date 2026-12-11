@@ -9,7 +9,7 @@ import { download, memberPaydays } from "../lib/ics";
 import { demoMode, payday, type MyPay } from "../lib/payday";
 import { cadence, dayLabel } from "../lib/schedule";
 import { useSync } from "../lib/sync";
-import { money } from "../lib/tokens";
+import { dollarTag, money } from "../lib/tokens";
 import { CopyButton, Notice, SwitchAccountsHelp, Tile, useAction } from "../ui";
 
 export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected | null; lovelace?: bigint | null }) {
@@ -105,6 +105,7 @@ function PayCard({ pay, many, conn, lovelace, loading }: { pay: MyPay; many: boo
       <p className="muted">
         {many ? "" : `From ${pay.payrollName} · `}
         {money(pay.amount, pay.token)} {cadence(pay.nextPayday ?? Date.now(), pay.periodMs)}
+        {dollarTag(pay.token) && <span data-testid="pay-token"> · paid in {dollarTag(pay.token)}</span>}
       </p>
       <div className="ready">
         <span>Ready to collect</span>

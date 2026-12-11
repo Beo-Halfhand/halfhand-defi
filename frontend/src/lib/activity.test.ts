@@ -7,7 +7,7 @@ import { inBatches, newHistoryCache, PAGE_SIZE, payrollActivity } from "./activi
 import { paced, ProviderLimitError } from "./paced";
 import type { Token } from "./tokens";
 
-const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "pd", decimals: 6, dollars: true };
+const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "pd", decimals: 6, dollars: true, ticker: "pdUSD" };
 const POT = { id: "pot", name: "N", token: USD };
 
 // History used to ask for the newest 50 transactions of a payroll and stop

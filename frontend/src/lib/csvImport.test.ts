@@ -7,8 +7,8 @@ import { approverAddress } from "./payrolls";
 import { newRow, type Row } from "./setupRows";
 import type { Token } from "./tokens";
 
-const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "unit", decimals: 6, dollars: true };
-const ADA: Token = { id: "ada", label: "ADA", blurb: "", unit: "lovelace", decimals: 6, dollars: false };
+const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "unit", decimals: 6, dollars: true, ticker: "pdUSD" };
+const ADA: Token = { id: "ada", label: "ADA", blurb: "", unit: "lovelace", decimals: 6, dollars: false, ticker: "ADA" };
 const NOW = new Date("2026-12-11T10:00:00").getTime(); // a Friday morning, local time
 /** A distinct, valid test-network address per number. */
 const addr = (i: number) => approverAddress(i.toString(16).padStart(56, "0"));
