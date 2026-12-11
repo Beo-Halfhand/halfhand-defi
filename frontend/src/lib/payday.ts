@@ -1,12 +1,14 @@
 import type { BrowserWallet } from "@meshsdk/core";
-import { keyHashOf, owed, PaydayContract, payments, type Pot } from "payday-off-chain";
+import { keyHashOf, owed, PaydayContract, type Pot } from "payday-off-chain";
 
+import { payrollActivity } from "./activity";
 import { chainGet, provider } from "./chain";
 import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberName } from "./people";
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
 import { approverShown, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
+import type { Activity } from "./records";
 import { tokenByUnit, type Token } from "./tokens";
 import { walletBalance, type Balance } from "./wallet";
 
@@ -63,26 +65,20 @@ export type MyPay = {
   earned: bigint;
   paid: bigint;
   ready: bigint;
-  /** Payday's fee on a claim of `ready`: it comes out of the payroll, on top of the pay. */
+  /** PayDay's fee on a claim of `ready`: it comes out of the payroll, on top of the pay. */
   fee: bigint;
   feeBps: number;
-  /** Lovelace the payee's wallet adds to the fee's output (it goes to Payday's fee address with the fee). */
+  /** Lovelace the payee's wallet adds to the fee's output (it goes to PayDay's fee address with the fee). */
   feeAda: bigint;
   nextPayday: number | null;
   /** The payroll can't cover all of it yet: the team needs to add funds. */
   waitingForFunds: boolean;
+  /** Their schedule, for "Add paydays to my calendar". */
+  amount: bigint;
+  periodMs: number;
+  end?: number;
 };
 
-export type Payment = {
-  to: string;
-  toName: string | null;
-  amount: bigint;
-  fee: bigint;
-  token: Token;
-  time: number;
-  /** For the Details / Verify view. */
-  txHash: string;
-};
 
 // A record the deploy wrote just before sending is "pending": the launch may
 // not be on chain yet, so nothing is built from it until it says "confirmed".
@@ -106,7 +102,7 @@ function contractFor(wallet: BrowserWallet | null): PaydayContract {
     wallet: w,
     record,
     // The contract builds only from coins the network confirms (off-chain payer.ts); say which were left out.
-    onUnconfirmedUtxos: (refs) => console.warn(`Payday left out ${refs.length} coin(s) your wallet lists but the network doesn't have: ${refs.join(", ")}`),
+    onUnconfirmedUtxos: (refs) => console.warn(`PayDay left out ${refs.length} coin(s) your wallet lists but the network doesn't have: ${refs.join(", ")}`),
   });
 }
 
@@ -186,21 +182,40 @@ function oneApproverOnly(needed: number) {
 }
 
 // ---- example data (demo mode only; never mixed with real data) ----
+// A made-up team for screenshots and the pitch: Northwind Studio. Never real names or handles.
 const DAY = 86_400_000;
 const USD = tokenByUnit(__USDCX_UNIT__ || "demo");
 const EX: Token = { ...USD, dollars: true, decimals: 6 };
 const $ = (d: number) => BigInt(Math.round(d * 100)) * 10_000n;
-const weekStart = Date.now() - 23 * DAY;
+const NOW = Date.now();
+export const DEMO_TEAM = "Northwind Studio";
+/** Clearly not a real address: shown in the header in demo mode. */
+export const DEMO_ADDRESS = "addr_test1qdemo0northwind0studio0example0only0n7wd";
+const ALEX = "addr_test1qdemo0alex0rivera0example0only0a4rv";
+const SAM = "addr_test1qdemo0sam0chen0example0only0s8cn";
+const PRIYA = "addr_test1qdemo0priya0nair0example0only0p2nr";
 const EXAMPLE_PEOPLE: Person[] = [
-  { index: 0, address: "addr_test1example0mary", name: "Mary Okafor", amount: $(500), periodMs: 7 * DAY, start: weekStart, paid: $(1000), owed: $(500) },
-  { index: 1, address: "addr_test1example0luis", name: "Luis Romero", amount: $(1200), periodMs: 14 * DAY, start: weekStart, paid: $(0), owed: $(1200) },
-  { index: 2, address: "addr_test1example0anneliese", name: "Anneliese Brandtner-Vasquez", amount: $(3150.5), periodMs: 30 * DAY, start: weekStart - 40 * DAY, paid: $(3150.5), owed: 0n, end: Date.now() - DAY },
+  { index: 0, address: ALEX, name: "Alex Rivera", amount: $(1200), periodMs: 7 * DAY, start: NOW - 23 * DAY, paid: $(2400), owed: $(1200) },
+  { index: 1, address: SAM, name: "Sam Chen", amount: $(2400), periodMs: 14 * DAY, start: NOW - 20 * DAY, paid: $(2400), owed: 0n },
+  { index: 2, address: PRIYA, name: "Priya Nair", amount: $(3000), periodMs: 30 * DAY, start: NOW - 25 * DAY, paid: 0n, owed: 0n },
 ];
-const EXAMPLE_HISTORY: Payment[] = [
-  { to: "addr_test1example0mary", toName: null, amount: $(500), fee: $(5), token: EX, time: Date.now() - 2 * DAY, txHash: "" },
-  { to: "addr_test1example0anneliese", toName: null, amount: $(3150.5), fee: $(31.5), token: EX, time: Date.now() - 9 * DAY, txHash: "" },
-  { to: "addr_test1example0mary", toName: null, amount: $(500), fee: $(5), token: EX, time: Date.now() - 9 * DAY, txHash: "" },
+const ex = (kind: Activity["kind"], label: string, daysAgo: number, amount: number, member: string | null = null, memberName: string | null = null): Activity => ({
+  kind, label, time: NOW - daysAgo * DAY, member, memberName, amount: $(amount), fee: kind === "collected" ? $(amount * 0.005) : 0n, token: EX, payrollName: DEMO_TEAM, txHash: "",
+});
+const EXAMPLE_HISTORY: Activity[] = [
+  ex("collected", "Collected pay", 2, 1200, ALEX, "Alex Rivera"),
+  ex("funding", "Added funds", 3, 3500),
+  ex("collected", "Collected pay", 6, 2400, SAM, "Sam Chen"),
+  ex("collected", "Collected pay", 9, 1200, ALEX, "Alex Rivera"),
+  ex("change", "Added Priya Nair", 25, 0, PRIYA, "Priya Nair"),
+  ex("funding", "Added funds", 25, 10_000),
+  ex("change", "Set up payroll", 26, 0),
 ];
+const EXAMPLE_PAYROLL: Payroll = {
+  id: "demo", name: DEMO_TEAM, token: EX, balance: $(8676),
+  approvers: ["you", "sam", "priya"], approverAddresses: [DEMO_ADDRESS, SAM, PRIYA], approvalsNeeded: 2,
+  people: EXAMPLE_PEOPLE, mine: true,
+};
 
 export const payday = {
   /** The connected wallet's ADA and dollars, read from the chain. */
@@ -259,7 +274,7 @@ export const payday = {
    */
   myPayrolls: async (w: BrowserWallet | null): Promise<Payroll[]> => {
     if (demoMode)
-      return [{ id: "demo", name: "Acme Studio payroll", token: EX, balance: $(8420), approvers: ["you", "sam"], approverAddresses: ["addr_test1example0you", "addr_test1example0sam"], approvalsNeeded: 2, people: EXAMPLE_PEOPLE, mine: true }];
+      return [EXAMPLE_PAYROLL];
     if (!w || !record) return [];
     const pots = await contractFor(w).potsForMember(await myKeyHash(w));
     return orderPayrolls(pots, Object.keys(potNames())).map((p) => toPayroll(p, p.mine));
@@ -267,7 +282,7 @@ export const payday = {
 
   myPay: async (w: BrowserWallet | null): Promise<MyPay | null> => {
     if (demoMode)
-      return { token: EX, payrollName: "Acme Studio payroll", earned: $(1500), paid: $(1000), ready: $(500), fee: $(5), feeBps: 100, feeAda: 1_180_000n, nextPayday: weekStart + 28 * DAY, waitingForFunds: false };
+      return { token: EX, payrollName: DEMO_TEAM, earned: $(3600), paid: $(2400), ready: $(1200), fee: $(6), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 23 * DAY + 28 * DAY, waitingForFunds: false, amount: $(1200), periodMs: 7 * DAY };
     if (!w || !record) return null;
     const c = contractFor(w);
     const [mine] = await c.potsForPayee(await w.getChangeAddress());
@@ -285,6 +300,9 @@ export const payday = {
       feeAda: q.feeAda,
       nextPayday: nextPaydayOf(p.start, p.period, Date.now(), p.end ?? undefined),
       waitingForFunds: q.short,
+      amount: p.amount,
+      periodMs: p.period,
+      end: p.end ?? undefined,
     };
   },
 
@@ -296,20 +314,24 @@ export const payday = {
     return signSendConfirm(built, mine.pot.id);
   },
 
-  /** Public payment history: claims on every payroll (or one), newest first. */
-  history: async (): Promise<Payment[]> => {
+  /** PayDay's fee rate (basis points), read from the fee settings on chain. */
+  feeBps: async (): Promise<number> => {
+    if (demoMode || !record) return 50;
+    return (await contractFor(null).feeSettings()).fee.feeBps;
+  },
+
+  /**
+   * Payment history from public chain data: funding, pay collected and changes,
+   * newest first. Your payrolls when signed in with one; else every payroll
+   * (public receipts anyone can check).
+   */
+  history: async (w: BrowserWallet | null): Promise<Activity[]> => {
     if (demoMode) return EXAMPLE_HISTORY;
     if (!record) return [];
-    const ids = (await contractFor(null).pots()).map((p) => p.id);
-    const list = await payments((path) => chainGet(path), ids, 0, 20);
-    return list.map((x) => ({
-      to: x.to,
-      toName: null, // names never leave the team's browser
-      amount: x.amount,
-      fee: x.fee,
-      token: tokenByUnit(x.unit.policy === "" ? "lovelace" : x.unit.policy + x.unit.name),
-      time: x.time,
-      txHash: x.txHash,
-    }));
+    let list: { id: string; name: string; token: Token }[] = [];
+    if (w) list = await payday.myPayrolls(w);
+    if (list.length === 0) list = (await contractFor(null).pots()).map((p) => toPayroll(p, false)).map((p) => ({ ...p, name: potNames()[p.id] ?? "A payroll" }));
+    const all = (await Promise.all(list.slice(0, 10).map((p) => payrollActivity((path) => chainGet(path), p, nameFor)))).flat();
+    return all.sort((a, b) => b.time - a.time);
   },
 };

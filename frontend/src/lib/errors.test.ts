@@ -72,7 +72,7 @@ describe("errors: the ledger's reason, in plain words", () => {
 
   it("SCRIPT_FAILED: the collateral was used; never 'turn collateral on'", () => {
     const m = plainError(planError("SCRIPT_FAILED", "the transaction is in a block with is_valid = false: a script failed and the collateral was taken"));
-    expect(m).toContain("Payday's contract refused it");
+    expect(m).toContain("PayDay's contract refused it");
     expect(m).toContain("safety deposit (collateral) was used");
     expect(m).not.toMatch(/turned on|turn it on|settings/);
   });

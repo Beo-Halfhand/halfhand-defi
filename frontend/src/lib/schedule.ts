@@ -7,13 +7,15 @@ export type Frequency = "weekly" | "biweekly" | "monthly";
 export const FREQUENCIES: { id: Frequency; label: string; ms: number }[] = [
   { id: "weekly", label: "Weekly", ms: 7 * DAY },
   { id: "biweekly", label: "Every two weeks", ms: 14 * DAY },
-  { id: "monthly", label: "Monthly (every 30 days)", ms: 30 * DAY },
+  { id: "monthly", label: "Monthly", ms: 30 * DAY },
 ];
 
 export const periodMs = (f: Frequency) => FREQUENCIES.find((x) => x.id === f)!.ms;
 export const frequencyOf = (ms: number): Frequency | null => FREQUENCIES.find((x) => x.ms === ms)?.id ?? null;
 
 const weekday = (t: number) => new Date(t).toLocaleDateString("en-US", { weekday: "long" });
+/** "Wed, Dec 16" */
+export const dayLabel = (t: number) => new Date(t).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 export const dateShort = (t: number) =>
   new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 

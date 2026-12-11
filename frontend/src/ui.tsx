@@ -79,7 +79,7 @@ export function useAction(doneText = "Done.") {
   const blocked = busy || pending !== null;
   const waiting = unsure ? "Checking the network…" : "Confirming on chain…";
   const label = (idle: string) => (busy ? (pending ? waiting : "Check your wallet…") : pending ? waiting : idle);
-  return { busy, blocked, label, run, result };
+  return { busy, blocked, label, run, result, hasResult: error !== null || tx !== null };
 }
 
 /** Lace keeps a site tied to the account that approved it. */
@@ -118,5 +118,49 @@ export function Choice<T extends string>({ name, value, options, onChange }: {
         </label>
       ))}
     </div>
+  );
+}
+
+export function Tile({ label, value, sub, testId }: { label: string; value: ReactNode; sub?: ReactNode; testId?: string }) {
+  return (
+    <div className="tile" data-testid={testId}>
+      <div className="tile-label">{label}</div>
+      <div className="tile-value">{value}</div>
+      {sub && <div className="tile-sub">{sub}</div>}
+    </div>
+  );
+}
+
+export type ChipTone = "green" | "amber" | "red" | "blue" | "grey";
+export const Chip = ({ tone, children }: { tone: ChipTone; children: ReactNode }) => <span className={`chip chip-${tone}`}>{children}</span>;
+
+/** "Alex Rivera" → "AR"; an address → its first two letters after the prefix. */
+export function initials(name: string | null, address: string): string {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return address.replace(/^addr_test1/, "").slice(0, 2).toUpperCase();
+}
+
+export const Avatar = ({ name, address }: { name: string | null; address: string }) => <span className="avatar" aria-hidden>{initials(name, address)}</span>;
+
+export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn btn-small"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setDone(true);
+          setTimeout(() => setDone(false), 2000);
+        } catch {
+          setDone(false);
+        }
+      }}
+    >
+      {done ? "Copied" : label}
+    </button>
   );
 }

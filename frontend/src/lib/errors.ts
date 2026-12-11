@@ -14,8 +14,8 @@ const LEDGER_REASONS: [RegExp, string][] = [
   [/OutputTooSmallUTxO|BabbageOutputTooSmallUTxO/, "one of its payments carried too little ADA"],
   [/PPViewHashesDontMatch/, "its script data didn't match the network's current settings"],
   [/MaxTxSizeUTxO/, "the transaction was too large"],
-  [/ExUnitsTooBigUTxO/, "Payday's contract needed more computing than the network allows"],
-  [/ScriptFailure|PlutusFailure|ValidationTagMismatch|FailedUnexpectedly|ScriptWitnessNotValidatingUTXOW/, "Payday's contract refused it"],
+  [/ExUnitsTooBigUTxO/, "PayDay's contract needed more computing than the network allows"],
+  [/ScriptFailure|PlutusFailure|ValidationTagMismatch|FailedUnexpectedly|ScriptWitnessNotValidatingUTXOW/, "PayDay's contract refused it"],
 ];
 // Each failure the node lists, e.g. "ConwayUtxowFailure (UtxoFailure (BadInputsUTxO …))" → BadInputsUTxO.
 const LEDGER_NAME = /(?:Utxo|Utxow|Utxos)Failure \(?(?!(?:Conway)?Utx)([A-Z][A-Za-z]+)/g;
@@ -61,7 +61,7 @@ export function ledgerRefusal(err: unknown): string | null {
 
 // After these, the payment may still go through. The app keeps the money
 // buttons off and keeps reading the chain until it knows (lib/send.ts).
-const STILL_CHECKING = "Payday keeps the money buttons off and keeps checking the network until it knows. Don't send it again, from here or anywhere else.";
+const STILL_CHECKING = "PayDay keeps the money buttons off and keeps checking the network until it knows. Don't send it again, from here or anywhere else.";
 const UNCLEAR: Record<string, string> = {
   SUBMIT_FAILED: `We couldn't tell whether the network took this payment. It may still go through. ${STILL_CHECKING}`,
   CONFIRM_TIMEOUT: `The network hasn't recorded this payment yet, after two minutes. It may still go through. ${STILL_CHECKING}`,
@@ -69,7 +69,7 @@ const UNCLEAR: Record<string, string> = {
 };
 /** The tx is in a block, marked failed: the ledger took the collateral and nothing else happened. */
 export const SCRIPT_FAILED_TEXT =
-  "The network recorded this, but Payday's contract refused it, so no payroll money moved. " +
+  "The network recorded this, but PayDay's contract refused it, so no payroll money moved. " +
   "Your wallet's safety deposit (collateral) was used to cover the failed check, as the network does for a refused contract. " +
   "Refresh the page before you try again.";
 

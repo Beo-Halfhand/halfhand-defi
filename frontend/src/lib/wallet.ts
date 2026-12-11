@@ -32,8 +32,8 @@ export type NetworkVerdict =
 export async function checkPreprod(wallet: BrowserWallet): Promise<NetworkVerdict> {
   const id = await wallet.getNetworkId();
   if (id === 1)
-    return { ok: false, reason: "Your wallet is set to real money (Mainnet). Payday is in test mode for now: switch your wallet to the Preprod test network, then connect again." };
-  if (id !== 0) return { ok: false, reason: "Your wallet is on a network Payday doesn't know. Switch it to the Preprod test network, then connect again." };
+    return { ok: false, reason: "Your wallet is set to real money (Mainnet). PayDay is in test mode for now: switch your wallet to the Preprod test network, then connect again." };
+  if (id !== 0) return { ok: false, reason: "Your wallet is on a network PayDay doesn't know. Switch it to the Preprod test network, then connect again." };
 
   const utxos = await wallet.getUtxos();
   const sample = utxos[0]?.input.txHash;

@@ -1,15 +1,16 @@
-// "My pay": what I've earned and the Claim button. The payee's screen.
+// "My pay": a team member's screen. What's ready to collect, what they've
+// earned, the Collect button, and their paydays as a calendar file.
 import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
 import { claimCostText } from "../lib/claimText";
 import { plainError } from "../lib/errors";
+import { download, memberPaydays } from "../lib/ics";
 import { demoMode, payday, type MyPay } from "../lib/payday";
-import { shortAddress } from "../lib/people";
-import { dateShort } from "../lib/schedule";
+import { cadence, dayLabel } from "../lib/schedule";
 import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
-import { Notice, SwitchAccountsHelp, useAction } from "../ui";
+import { CopyButton, Notice, SwitchAccountsHelp, Tile, useAction } from "../ui";
 
 export default function MyPayScreen({ conn }: { conn: Connected | null }) {
   const [pay, setPay] = useState<MyPay | null>(null);
@@ -25,7 +26,8 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
     }
     setLoading(true);
     setLoadErr(null);
-    payday.myPay(conn?.wallet ?? null)
+    payday
+      .myPay(conn?.wallet ?? null)
       .then(setPay)
       .catch((e) => setLoadErr(plainError(e)))
       .finally(() => setLoading(false));
@@ -41,50 +43,75 @@ export default function MyPayScreen({ conn }: { conn: Connected | null }) {
 
   return (
     <section className="card">
-      <h2>My pay</h2>
-      {pay && <p className="muted">From {pay.payrollName}</p>}
+      <div className="card-head">
+        <h2>My pay</h2>
+        {pay?.nextPayday && (
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() =>
+              download(
+                "payday-my-paydays.ics",
+                memberPaydays({ nextPayday: pay.nextPayday!, periodMs: pay.periodMs, end: pay.end, amountText: money(pay.amount, pay.token), payrollName: pay.payrollName, appUrl: `${location.origin}${location.pathname}#pay` }),
+                "text/calendar",
+              )
+            }
+          >
+            Add paydays to my calendar
+          </button>
+        )}
+      </div>
+      {pay && <p className="muted">From {pay.payrollName} · {money(pay.amount, pay.token)} {cadence(pay.nextPayday ?? Date.now(), pay.periodMs)}</p>}
       {loading && !pay && <p className="muted">Looking up your pay…</p>}
       {loadErr && <Notice tone="error">{loadErr}</Notice>}
       {!loading && !loadErr && !pay && conn && (
-        <>
-          <p data-testid="not-on-payroll">
-            This wallet (<span className="mono">{shortAddress(conn.address)}</span>) isn't on any payroll. If you're paid to it, send this address to
-            whoever pays you. If you're paid to another account, switch to it.
+        <div data-testid="not-on-payroll">
+          <p style={{ margin: "4px 0 0" }}>
+            <strong>This wallet isn't on a payroll yet.</strong> Ask your team to add this address:
           </p>
+          <div className="copy-row">
+            <span className="mono">{conn.address}</span>
+            <CopyButton text={conn.address} label="Copy address" />
+          </div>
+          <p className="muted small">If you're paid to another account, switch to it.</p>
           <SwitchAccountsHelp />
-        </>
+        </div>
       )}
       {pay && (
         <>
           <div className="ready">
-            <span className="muted">Ready to claim</span>
+            <span>Ready to collect</span>
             <strong>{money(pay.ready, pay.token)}</strong>
           </div>
-          <dl className="stats">
-            <div><dt>Earned so far</dt><dd>{money(pay.earned, pay.token)}</dd></div>
-            <div><dt>Already paid to you</dt><dd>{money(pay.paid, pay.token)}</dd></div>
-            <div><dt>Next payday</dt><dd>{pay.nextPayday ? dateShort(pay.nextPayday) : "None scheduled"}</dd></div>
-          </dl>
+          <div className="tiles tiles-3">
+            <Tile testId="tile-earned" label="Earned so far" value={money(pay.earned, pay.token)} />
+            <Tile testId="tile-paid-me" label="Already paid to you" value={money(pay.paid, pay.token)} />
+            <Tile testId="tile-next-me" label="Next payday" value={pay.nextPayday ? dayLabel(pay.nextPayday) : "None"} sub={pay.nextPayday ? `${money(pay.amount, pay.token)} more` : "Pay stopped"} />
+          </div>
           {pay.waitingForFunds && (
-            <Notice tone="warn">Part of your pay is waiting for your team to add funds. You can claim what's ready now, and the rest once they do.</Notice>
+            <Notice tone="warn">Part of your pay is waiting for your team to add funds. You can collect what's ready now, and the rest once they do.</Notice>
           )}
           {pay.ready > 0n && (
-            <p className="muted small">
+            <p className="muted small" style={{ marginTop: 12 }}>
               {claimCostText({ ready: money(pay.ready, pay.token), fee: money(pay.fee, pay.token), feeBps: pay.feeBps, feeUnits: pay.fee, feeAda: pay.feeAda })}
             </p>
           )}
         </>
       )}
-      <button
-        className="btn btn-primary btn-wide"
-        disabled={blocked || loading || !pay || pay.ready === 0n}
-        onClick={() => run(async () => {
-          if (!conn) throw new Error("Connect your wallet first.");
-          return payday.claim(conn.wallet);
-        })}
-      >
-        {label("Claim my pay")}
-      </button>
+      {(pay || loading) && (
+        <button
+          className="btn btn-primary btn-wide"
+          disabled={blocked || loading || !pay || pay.ready === 0n}
+          onClick={() =>
+            run(async () => {
+              if (!conn) throw new Error("Connect your wallet first.");
+              return payday.claim(conn.wallet);
+            })
+          }
+        >
+          {label("Collect my pay")}
+        </button>
+      )}
       {result}
     </section>
   );

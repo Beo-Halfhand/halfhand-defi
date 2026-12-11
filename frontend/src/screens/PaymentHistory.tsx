@@ -1,58 +1,132 @@
-// "Payment history": who was paid, how much, when, the fee, and a Verify link.
-// Readable without a wallet: these are public receipts anyone can check.
-import { useEffect, useState } from "react";
+// "Payment history": every funding, every pay collected and every change, read
+// from public chain data, each with its own receipt. Filter by team member and
+// type; export CSV (a spreadsheet or an accountant) or JSON.
+import { useEffect, useMemo, useState } from "react";
 
+import type { Connected } from "../App";
 import { plainError } from "../lib/errors";
+import { download } from "../lib/ics";
+import { payday } from "../lib/payday";
 import { publicWallet } from "../lib/people";
-import { payday, type Payment } from "../lib/payday";
-import { dateShort } from "../lib/schedule";
+import { KIND_LABEL, toCsv, toJson, yearToDate, type Activity, type ActivityKind } from "../lib/records";
 import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
-import { Details, Notice, VerifyLink } from "../ui";
+import { Chip, Notice, VerifyLink, type ChipTone } from "../ui";
 
-export default function History() {
-  const [items, setItems] = useState<Payment[] | null>(null);
+const KIND_TONE: Record<ActivityKind, ChipTone> = { funding: "green", collected: "blue", change: "grey" };
+const date = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+export default function History({ conn }: { conn: Connected | null }) {
+  const [items, setItems] = useState<Activity[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [member, setMember] = useState("all");
+  const [kind, setKind] = useState<"all" | ActivityKind>("all");
 
   const load = () => {
     setErr(null);
     setItems(null);
-    payday.history().then(setItems).catch((e) => {
-      setErr(plainError(e));
-      setItems([]);
-    });
+    payday
+      .history(conn?.wallet ?? null)
+      .then(setItems)
+      .catch((e) => {
+        setErr(plainError(e));
+        setItems([]);
+      });
   };
   const { version } = useSync();
-  useEffect(load, [version]);
+  useEffect(load, [version, conn]);
+
+  const members = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const a of items ?? []) if (a.member) m.set(a.member, a.memberName ?? publicWallet(a.member));
+    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [items]);
+  const shown = (items ?? []).filter((a) => (member === "all" || a.member === member) && (kind === "all" || a.kind === kind));
+  const ytd = yearToDate(items ?? []);
+  const stamp = new Date().toISOString().slice(0, 10);
 
   return (
     <section className="card">
       <div className="card-head">
         <h2>Payment history</h2>
-        <button className="btn btn-ghost btn-small" onClick={load}>Refresh</button>
+        <div className="head-actions">
+          <button className="btn btn-small" disabled={!items?.length} onClick={() => download(`payday-history-${stamp}.csv`, toCsv(shown), "text/csv")}>Export CSV</button>
+          <button className="btn btn-small" disabled={!items?.length} onClick={() => download(`payday-history-${stamp}.json`, toJson(shown), "application/json")}>Export JSON</button>
+          <button className="btn btn-small btn-ghost" onClick={load}>Refresh</button>
+        </div>
       </div>
-      <p className="muted">Every payment is a public receipt. Anyone can check it with Verify, no account needed.</p>
+      <p className="muted small">Every payment is public on chain, with its own receipt anyone can check. No account needed.</p>
+
+      {ytd.length > 0 && (
+        <div className="ytd" aria-label="Collected this year">
+          {ytd.map((y) => (
+            <div key={y.member + y.token.unit}>
+              <span>{y.name ?? publicWallet(y.member)}, this year</span>
+              <strong>{money(y.total, y.token)}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(items?.length ?? 0) > 0 && (
+        <div className="filters">
+          <label>
+            Team member
+            <select value={member} onChange={(e) => setMember(e.target.value)}>
+              <option value="all">Everyone</option>
+              {members.map(([a, n]) => <option key={a} value={a}>{n}</option>)}
+            </select>
+          </label>
+          <label>
+            Type
+            <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+              <option value="all">All types</option>
+              <option value="funding">Funding</option>
+              <option value="collected">Pay collected</option>
+              <option value="change">Changes</option>
+            </select>
+          </label>
+        </div>
+      )}
+
       {err && <Notice tone="error">{err}</Notice>}
       {items === null && <p className="muted">Loading…</p>}
-      {items?.length === 0 && !err && <p className="muted">No payments yet.</p>}
-      {items && items.length > 0 && (
-        <ul className="history">
-          <li className="history-head" aria-hidden>
-            <span>Paid to</span><span>Amount</span><span>Date</span><span>Fee</span><span />
-          </li>
-          {items.map((p, i) => (
-            <li key={(p.txHash || "ex") + i}>
-              <span className="h-who mono" title={p.to}>{p.toName ?? publicWallet(p.to)}</span>
-              <span className="h-amt">{money(p.amount, p.token)}</span>
-              <span className="h-when muted">{dateShort(p.time)}</span>
-              <span className="h-fee muted"><span className="h-label">Fee </span>{money(p.fee, p.token)}</span>
-              <span className="h-verify">
-                {p.txHash ? <VerifyLink txHash={p.txHash} /> : <span className="muted small">Example</span>}
-              </span>
-              {p.txHash && <Details txHash={p.txHash} rows={[["Paid to wallet", p.to]]} />}
-            </li>
-          ))}
-        </ul>
+      {items?.length === 0 && !err && (
+        <div className="empty">
+          <strong>No payments yet.</strong>
+          When your team adds funds or someone collects pay, it shows here with its own public receipt.
+        </div>
+      )}
+      {items && items.length > 0 && shown.length === 0 && <p className="muted">Nothing matches these filters.</p>}
+      {shown.length > 0 && (
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Team member</th>
+              <th>What</th>
+              <th className="num">Amount</th>
+              <th className="num">Fee</th>
+              <th>Status</th>
+              <th><span className="sr-only">Receipt</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((a, i) => (
+              <tr key={(a.txHash || "ex") + i}>
+                <td className="cell-main nowrap"><strong>{date(a.time)}</strong></td>
+                <td data-label="Type"><Chip tone={KIND_TONE[a.kind]}>{KIND_LABEL[a.kind]}</Chip></td>
+                <td data-label="Team member">{a.member ? (a.memberName ?? <span className="mono">{publicWallet(a.member)}</span>) : <span className="muted">—</span>}</td>
+                <td data-label="What">{a.label}</td>
+                <td className="num" data-label="Amount">{a.amount > 0n ? money(a.amount, a.token) : "—"}</td>
+                <td className="num" data-label="Fee">{a.fee > 0n ? money(a.fee, a.token) : "—"}</td>
+                <td data-label="Status"><Chip tone="green">Recorded</Chip></td>
+                <td className="actions-cell">{a.txHash ? <VerifyLink txHash={a.txHash} label="Receipt" /> : <span className="muted small">Example</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
   );

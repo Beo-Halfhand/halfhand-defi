@@ -17,7 +17,7 @@ export const TOKENS: Token[] = [
   {
     id: "usdcx",
     // On preprod the demo pays in a test dollar we minted; mainnet pays in USDCx.
-    label: __DOLLAR_IS_TEST__ ? "US dollars (pdUSD, Payday test dollar)" : "US dollars (USDCx)",
+    label: __DOLLAR_IS_TEST__ ? "US dollars (pdUSD, PayDay test dollar)" : "US dollars (USDCx)",
     blurb: __DOLLAR_IS_TEST__ ? "Test dollars for the demo. On mainnet: USDCx." : "A digital dollar: $1 stays $1.",
     unit: __USDCX_UNIT__,
     decimals: 6,

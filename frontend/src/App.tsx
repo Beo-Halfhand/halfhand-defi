@@ -4,7 +4,8 @@ import { BrowserWallet } from "@meshsdk/core";
 import { chainSource, providerIsPreprod } from "./lib/chain";
 import { plainError, SCRIPT_FAILED_TEXT } from "./lib/errors";
 import { FAUCET_URL } from "./lib/format";
-import { demoMode, launching, payday, paymentsLive, resumeUnclearSends } from "./lib/payday";
+import { DEMO_ADDRESS, DEMO_TEAM, demoMode, launching, payday, paymentsLive, resumeUnclearSends, type Payroll } from "./lib/payday";
+import { defaultPayrollId } from "./lib/payrolls";
 import { shortAddress } from "./lib/people";
 import { useSync, type Outcome } from "./lib/sync";
 import { money, tokenById } from "./lib/tokens";
@@ -12,6 +13,7 @@ import { checkPreprod, INSTALL_LINKS, installedWallets, type Balance, type Walle
 import History from "./screens/PaymentHistory";
 import MyPayScreen from "./screens/MyPay";
 import PayrollScreen from "./screens/Payroll";
+import { Wordmark } from "./brand";
 import { Details, Notice, SwitchAccountsHelp } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";
@@ -23,7 +25,7 @@ function OutcomeNotice({ outcome }: { outcome: Outcome }) {
   if (outcome === "scriptFailed") return <Notice tone="error">{SCRIPT_FAILED_TEXT}</Notice>;
   return (
     <Notice tone="warn">
-      Payday still can't tell whether your last payment went through. Check Payment history and the payroll balance before you try again.
+      PayDay still can't tell whether your last payment went through. Check Payment history and the payroll balance before you try again.
     </Notice>
   );
 }
@@ -50,6 +52,26 @@ export default function App() {
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
   const { pending, unsure, version, outcome } = useSync();
+
+  // Your payrolls: the Payroll tab shows them, the header names your team.
+  const [list, setList] = useState<Payroll[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const reload = () => {
+    setLoadErr(null);
+    payday
+      .myPayrolls(conn?.wallet ?? null)
+      .then((l) => {
+        setList(l);
+        // Keep what's open; else the newest payroll this browser created. Never someone else's by default.
+        setOpenId((prev) => (prev && l.some((p) => p.id === prev) ? prev : defaultPayrollId(l)));
+      })
+      .catch((e) => setLoadErr(plainError(e)));
+  };
+  useEffect(reload, [conn, version]);
+  const myTeam = list.find((p) => p.mine)?.name ?? null;
+  const shownAddress = conn?.address ?? (demoMode ? DEMO_ADDRESS : null);
+  const teamName = demoMode ? DEMO_TEAM : myTeam;
 
   // A send this browser couldn't settle (even before a reload) keeps the buttons off until the chain does.
   useEffect(() => resumeUnclearSends(), []);
@@ -110,20 +132,21 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <div className="brand">
-          <span className="logo" aria-hidden>P</span>
-          <div>
-            <strong>Payday</strong>
-            <span className="tagline">Payroll your team can check</span>
+        <div className="top-inner">
+          <a href="#payroll" onClick={() => go("payroll")} aria-label="PayDay home" style={{ color: "inherit", display: "block" }}>
+            <Wordmark />
+          </a>
+          <div className="top-right">
+            {shownAddress && (
+              <div className="team">
+                <span className="team-name" data-testid="team-name">{teamName ?? (conn ? "Signed in" : "")}</span>
+                <span className="addr-chip" title={shownAddress} data-testid="header-address">
+                  {shortAddress(shownAddress)}
+                </span>
+              </div>
+            )}
+            <span className="badge" title="Cardano Preprod test network. Test money only.">Test mode</span>
           </div>
-        </div>
-        <div className="top-right">
-          {conn && (
-            <span className="addr-chip mono" title={conn.address} data-testid="header-address">
-              {shortAddress(conn.address)}
-            </span>
-          )}
-          <span className="badge" title="Cardano Preprod test network. Test money only.">Test mode</span>
         </div>
       </header>
 
@@ -146,19 +169,20 @@ export default function App() {
         )}
         {pending && unsure && (
           <Notice tone="warn">
-            Checking whether the network recorded your last payment. It may still go through, so the money buttons stay off until Payday can tell (usually a few
+            Checking whether the network recorded your last payment. It may still go through, so the money buttons stay off until PayDay can tell (usually a few
             minutes). Don't send it again, from here or anywhere else.
           </Notice>
         )}
         {!pending && outcome && <OutcomeNotice outcome={outcome} />}
         {demoMode && <Notice tone="warn">Example data. These people and payments aren't real.</Notice>}
         {launching && !demoMode && (
-          <Notice tone="info">Payday is launching on the test network. Payments switch on in a minute or two; restart the app then.</Notice>
+          <Notice tone="info">PayDay is launching on the test network. Payments switch on in a minute or two; restart the app then.</Notice>
         )}
         {!paymentsLive && !launching && !demoMode && (
           <Notice tone="info">Payments aren't switched on yet. You can try every screen; nothing is sent.</Notice>
         )}
 
+        {!demoMode && (
         <section className="card wallet-card">
           {conn ? (
             <div className="wallet-row">
@@ -204,12 +228,13 @@ export default function App() {
                 </p>
               )}
               <p className="muted small">
-                Payday is in test mode: it uses free test money. <a href={FAUCET_URL} target="_blank" rel="noreferrer">Get some here</a>.
+                PayDay is in test mode: it uses free test money. <a href={FAUCET_URL} target="_blank" rel="noreferrer">Get some here</a>.
               </p>
             </>
           )}
           {error && <Notice tone="error">{error}</Notice>}
         </section>
+        )}
 
         <nav className="tabs" role="tablist">
           {TABS.map((t) => (
@@ -219,12 +244,15 @@ export default function App() {
           ))}
         </nav>
 
-        {tab === "payroll" && <PayrollScreen conn={conn} />}
+        {tab === "payroll" && <PayrollScreen conn={conn} list={list} openId={openId} setOpenId={setOpenId} loadErr={loadErr} reload={reload} />}
         {tab === "pay" && <MyPayScreen conn={conn} />}
-        {tab === "history" && <History />}
+        {tab === "history" && <History conn={conn} />}
       </main>
 
-      <footer className="foot muted small">Test mode on Cardano Preprod. No real money moves.</footer>
+      <footer className="foot muted small">
+        <strong>Built on Cardano</strong>
+        <span>Test mode on the Cardano Preprod network. No real money moves.</span>
+      </footer>
     </div>
   );
 }

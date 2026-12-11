@@ -3,7 +3,7 @@
 // here, takes a submitted transaction, and makes it "land" only after a delay,
 // so a test can watch the app between "sent" and "recorded".
 //
-// Static chain data (protocol parameters, Payday's fee settings and reference
+// Static chain data (protocol parameters, PayDay's fee settings and reference
 // script) comes from fixtures/preprod-chain.json, recorded read-only from
 // preprod. Nothing here reaches a real network.
 import { readFileSync } from "node:fs";
@@ -44,7 +44,7 @@ export class FakeLedger {
   private height = 4_500_000;
 
   constructor(private landAfterMs = 4_000) {
-    // Payday's fee settings and reference script, as on preprod.
+    // PayDay's fee settings and reference script, as on preprod.
     for (const u of (FIXTURES.utxos as BfUtxo[]) ?? []) this.add(u);
   }
 

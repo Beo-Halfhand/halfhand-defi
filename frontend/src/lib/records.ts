@@ -1,0 +1,81 @@
+// Payment history as records: what happened, to whom, how much, the fee and
+// the public receipt. Exports as CSV (a spreadsheet or an accountant) and JSON.
+import { txUrl } from "./format";
+import type { Token } from "./tokens";
+
+export type ActivityKind = "funding" | "collected" | "change";
+
+export type Activity = {
+  kind: ActivityKind;
+  /** Plain words: "Added funds", "Collected pay", "Added Priya Nair", "Stopped pay"… */
+  label: string;
+  time: number;
+  /** The team member it concerns (collected pay, added, stopped), if any. */
+  member: string | null;
+  memberName: string | null;
+  /** Money moved, in the token's base units (0 for changes that move none). */
+  amount: bigint;
+  fee: bigint;
+  token: Token;
+  payrollName: string;
+  /** The public receipt; empty for example data. */
+  txHash: string;
+};
+
+export const KIND_LABEL: Record<ActivityKind, string> = { funding: "Funding", collected: "Pay collected", change: "Change" };
+
+/** Base units → "1250.00" (no symbol, no grouping), for files. */
+export function plainAmount(a: bigint, t: Token): string {
+  const base = 10n ** BigInt(t.decimals);
+  const neg = a < 0n ? "-" : "";
+  const v = a < 0n ? -a : a;
+  const frac = t.decimals ? "." + (v % base).toString().padStart(t.decimals, "0") : "";
+  return `${neg}${v / base}${t.dollars ? frac.slice(0, 3) : frac}`;
+}
+
+const unitName = (t: Token) => (t.dollars ? "USD" : t.id === "ada" ? "ADA" : t.unit);
+const isoDate = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+export function toRows(items: Activity[]) {
+  return items.map((a) => ({
+    date: isoDate(a.time),
+    type: KIND_LABEL[a.kind],
+    what: a.label,
+    payroll: a.payrollName,
+    member: a.memberName ?? "",
+    memberWallet: a.member ?? "",
+    amount: plainAmount(a.amount, a.token),
+    fee: plainAmount(a.fee, a.token),
+    currency: unitName(a.token),
+    transaction: a.txHash,
+    receipt: a.txHash ? txUrl(a.txHash) : "",
+  }));
+}
+
+/** A CSV cell: names are typed by the team, so a leading = + @ (or - not starting a number) can't start a formula. */
+function csvCell(v: string): string {
+  const safe = /^[=+@\t\r]/.test(v) || /^-(?!\d)/.test(v) ? "'" + v : v;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+export function toCsv(items: Activity[]): string {
+  const rows = toRows(items);
+  const head = ["date", "type", "what", "payroll", "member", "memberWallet", "amount", "fee", "currency", "transaction", "receipt"] as const;
+  return [head.join(","), ...rows.map((r) => head.map((k) => csvCell(r[k])).join(","))].join("\r\n") + "\r\n";
+}
+
+export const toJson = (items: Activity[]) => JSON.stringify({ exportedBy: "PayDay", records: toRows(items) }, null, 2) + "\n";
+
+/** Pay collected this calendar year, per team member, largest first. */
+export function yearToDate(items: Activity[], now = Date.now()): { member: string; name: string | null; total: bigint; token: Token }[] {
+  const year = new Date(now).getFullYear();
+  const by = new Map<string, { member: string; name: string | null; total: bigint; token: Token }>();
+  for (const a of items) {
+    if (a.kind !== "collected" || !a.member || new Date(a.time).getFullYear() !== year) continue;
+    const k = `${a.member}|${a.token.unit}`;
+    const e = by.get(k) ?? { member: a.member, name: a.memberName, total: 0n, token: a.token };
+    e.total += a.amount;
+    by.set(k, e);
+  }
+  return [...by.values()].sort((a, b) => (b.total > a.total ? 1 : b.total < a.total ? -1 : 0));
+}

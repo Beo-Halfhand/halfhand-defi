@@ -110,7 +110,7 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
 
   await page.goto("/");
   // The bundle pays in the test dollar this test's payroll uses.
-  await expect(page.getByText("US dollars (pdUSD, Payday test dollar)")).toBeVisible();
+  await expect(page.getByText("US dollars (pdUSD, PayDay test dollar)")).toBeVisible();
   await page.getByRole("button", { name: "Test wallet" }).click();
 
   // Header: the connected address (short) and the chain's balance.
@@ -119,7 +119,7 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
   await expect(page.getByTestId("wallet-balance")).toContainText("105 ADA");
 
   await page.getByRole("tab", { name: "My pay" }).click();
-  const claim = page.getByRole("button", { name: "Claim my pay" });
+  const claim = page.getByRole("button", { name: "Collect my pay" });
   await expect(page.locator(".ready strong"), `missing chain data: ${ledger.missing.join(", ")}`).toHaveText("$100.00", { timeout: 15_000 });
   await expect(claim).toBeEnabled();
   await claim.click();
@@ -132,9 +132,8 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
   // Recorded: My pay reads again.
   await expect(page.getByText("Paid. The money is in your wallet")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".ready strong")).toHaveText("$0.00");
-  await expect(page.locator(".stats").getByText("Already paid to you")).toBeVisible();
-  await expect(page.locator(".stats div", { hasText: "Already paid to you" }).locator("dd")).toHaveText("$100.00");
-  await expect(page.getByRole("button", { name: "Claim my pay" })).toBeDisabled(); // nothing ready
+  await expect(page.getByTestId("tile-paid-me").locator(".tile-value")).toHaveText("$100.00");
+  await expect(page.getByRole("button", { name: "Collect my pay" })).toBeDisabled(); // nothing ready
   await expect(page.getByText("Confirming on chain…")).toHaveCount(0);
 
   // The header balance is the chain's new one: the claim's network fee and the fee output's ADA left this wallet.
@@ -144,11 +143,11 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
   await expect(page.getByTestId("wallet-balance")).toContainText(`${ada} ADA`);
   await expect(page.getByTestId("wallet-balance")).toContainText("$100.00");
 
-  // The payroll card: $100 paid so far; the balance less the pay and Payday's 0.5% fee.
+  // The payroll card: $100 paid so far; the balance less the pay and PayDay's 0.5% fee.
   await page.getByRole("tab", { name: "Payroll" }).click();
-  await expect(page.getByRole("heading", { name: "Halfhands Payroll" })).toBeVisible();
-  await expect(page.getByText("$100.00 paid so far")).toBeVisible();
-  await expect(page.getByText("Balance $199.50.")).toBeVisible();
+  await expect(page.getByTestId("team-name")).toHaveText("Halfhands Payroll");
+  await expect(page.getByTestId("tile-paid").locator(".tile-value")).toHaveText("$100.00");
+  await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$199.50");
 
   expect(ledger.missing).toEqual([]);
   expect(errors).toEqual([]);

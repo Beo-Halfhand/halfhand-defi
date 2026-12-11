@@ -56,7 +56,7 @@ export function defaultPayrollId(list: { id: string; mine: boolean }[]): string 
 export function fundBlocked(payroll: { mine: boolean } | null, confirmedNotMine: boolean): string | null {
   if (!payroll) return "Set up your payroll first.";
   if (!payroll.mine && !confirmedNotMine)
-    return "You didn't create this payroll. Check its approvers above: they can move money out of it. Tick the box to fund it anyway.";
+    return "You didn't create this payroll. Check its approvers above: they can move money out of it. Tick the box to add funds anyway.";
   return null;
 }
 

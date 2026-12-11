@@ -6,9 +6,9 @@ describe("what a claim costs the payee", () => {
   it("says plainly that ADA from the payee's wallet goes to the fee address with a token fee", () => {
     const t = claimCostText({ ready: "$500.00", fee: "$2.50", feeBps: 50, feeUnits: 2_500_000n, feeAda: 1_038_710n });
     expect(t).toContain("You get the full $500.00.");
-    expect(t).toContain("Payday's 0.5% fee ($2.50) comes out of the payroll");
+    expect(t).toContain("PayDay's 0.5% fee ($2.50) comes out of the payroll balance");
     expect(t).toContain("takes about 1.04 ADA from your wallet");
-    expect(t).toContain("goes to Payday's fee address with the fee");
+    expect(t).toContain("goes to PayDay's fee address with the fee");
     expect(t).not.toMatch(/paid by your team/);
   });
 
@@ -24,9 +24,9 @@ describe("what a claim costs the payee", () => {
     expect(t).toContain("stays in it");
   });
 
-  it("says when a claim carries no Payday fee", () => {
+  it("says when a claim carries no PayDay fee", () => {
     const t = claimCostText({ ready: "$0.10", fee: "$0.00", feeBps: 50, feeUnits: 0n, feeAda: 0n });
-    expect(t).toContain("no Payday fee on this claim");
+    expect(t).toContain("no PayDay fee on this payment");
     expect(t).not.toContain("takes about");
   });
 

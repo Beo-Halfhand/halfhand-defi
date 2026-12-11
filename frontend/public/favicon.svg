@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>PayDay</title>
+  <rect width="64" height="64" rx="14" fill="#143f8f"/>
+  <g transform="translate(9 9) scale(0.34)" fill="none" stroke-width="17" stroke-linejoin="miter" stroke-linecap="butt">
+    <g stroke="#ffffff">
+      <path d="M8.5 0 V100"/>
+      <path d="M8.5 8.5 H44 L56 20.5 V43.5 L44 55.5 H8.5"/>
+      <g transform="translate(68 0)">
+        <path d="M6 36 L28 84"/>
+        <path d="M50 36 L20.67 100"/>
+      </g>
+    </g>
+    <path transform="translate(68 0)" d="M20.67 100 L3.25 138" stroke="#9bb7ee"/>
+  </g>
+</svg>

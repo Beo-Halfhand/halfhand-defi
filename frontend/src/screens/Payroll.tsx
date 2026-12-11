@@ -1,20 +1,97 @@
-// "Payroll": set up a payroll, add people, fund it. The team's screen.
+// "Payroll": the team's home. How PayDay works, the first-run checklist, then
+// for an open payroll: what's due next and whether the balance covers it,
+// four numbers, the next paydays, the team members, and the two actions
+// (add a team member, add funds). Without a payroll: set one up.
 import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
+import { DateField } from "../DateField";
+import { addDays, ADDED_LATER_NOTE, earliestStart, earnedSoFar, localDate, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
 import { isPreprodAddress } from "../lib/format";
-import { displayName, rememberName, shortAddress } from "../lib/people";
-import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
-import { ADDED_LATER_NOTE, earliestStart, earnedSoFar, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
+import { download, topUpReminders } from "../lib/ics";
 import { faucetStatus, getTestDollars } from "../lib/faucet";
-import { actionToken, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
-import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
+import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
+import { displayName, rememberName, shortAddress } from "../lib/people";
+import { checklist, coversDays, owedNowWithFee, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
+import { actionToken, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
+import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
+import { refreshAll } from "../lib/sync";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
-import { plainError } from "../lib/errors";
-import { refreshAll, useSync } from "../lib/sync";
-import { Choice, Details, Field, Notice, useAction, VerifyLink } from "../ui";
+import { Avatar, Chip, Choice, Field, Notice, Tile, useAction, VerifyLink } from "../ui";
 
 const needWallet = "Connect your wallet first.";
+const DAY = 86_400_000;
+const monthDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+const planPeople = (p: Payroll): PlanPerson[] => p.people.map((x) => ({ name: x.name, address: x.address, amount: x.amount, periodMs: x.periodMs, start: x.start, end: x.end, owed: x.owed }));
+const appUrl = () => `${location.origin}${location.pathname}`;
+
+function goTo(id: string) {
+  const el = document.getElementById(id);
+  el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  el?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+}
+
+// ---- How PayDay works (open on the first visit, folded after) ----
+
+const HOW_SEEN = "payday.howSeen";
+function HowItWorks() {
+  const [open] = useState(() => {
+    try {
+      return localStorage.getItem(HOW_SEEN) === null;
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(HOW_SEEN, "1");
+    } catch {
+      /* private mode: always open, that's fine */
+    }
+  }, []);
+  return (
+    <details className="card how" open={open}>
+      <summary>How PayDay works</summary>
+      <ol>
+        <li><strong>Your wallet is your sign-in.</strong> No email or password: Lace or Eternl asks you before anything is sent.</li>
+        <li><strong>Money sits in the payroll balance.</strong> Your team adds funds; nobody's pay is sent until it's earned.</li>
+        <li><strong>Team members collect their own pay</strong> from their wallet, any time after payday.</li>
+        <li><strong>PayDay's fee is 0.5%</strong> of each payment, taken from the payroll balance when pay is collected.</li>
+        <li><strong>Every payment is public on chain,</strong> with its own receipt anyone can check.</li>
+        <li><strong>Nobody can move money out without the approvers.</strong> Team members can only collect pay they've earned.</li>
+      </ol>
+    </details>
+  );
+}
+
+// ---- first-run checklist ----
+
+function Checklist({ conn, payroll }: { conn: Connected | null; payroll: Payroll | null }) {
+  const steps = checklist({ connected: !!conn || demoMode, hasPayroll: !!payroll?.mine, hasMember: (payroll?.people.length ?? 0) > 0, funded: (payroll?.balance ?? 0n) > 0n });
+  const done = steps.filter((s) => s.done).length;
+  if (done === steps.length) return null;
+  return (
+    <section className="card checklist" aria-label="Get started">
+      <div className="card-head">
+        <h2>Get started</h2>
+        <span className="muted small">{done} of {steps.length} done</span>
+      </div>
+      <div className="checklist-bar" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}>
+        <span style={{ width: `${(done / steps.length) * 100}%` }} />
+      </div>
+      <ol>
+        {steps.map((s) => (
+          <li key={s.id} className={s.done ? "done" : ""}>
+            <span className="tick" aria-hidden>✓</span>
+            {s.label}
+            <span className="sr-only">{s.done ? " (done)" : " (to do)"}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 // ---- people listed at setup (back pay allowed) ----
 
@@ -46,54 +123,51 @@ const toPerson = (r: Row, token: Token): NewPerson => ({
   start: dayStart(r.start),
 });
 
+/** The plain line under a start date. */
+function startLine(amount: bigint | null, ms: number, startMs: number, token: Token): string {
+  if (!Number.isFinite(startMs)) return "";
+  const earned = amount ? earnedSoFar(amount, ms, startMs) : 0n;
+  if (earned > 0n) return `${money(earned, token)} ready to collect right away. Next payday: ${dayLabel(nextPayday(startMs, ms)!)}.`;
+  return `First payday: ${dayLabel(nextPayday(startMs, ms)!)}.`;
+}
+
 function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: Row; rows: Row[]; token: Token; touched: boolean; onChange: (r: Row) => void; onRemove: () => void }) {
   const errors = rowErrors(row, token, rows);
   const set = (patch: Partial<Row>) => onChange({ ...row, ...patch });
   const value = parseMoney(row.amount, token);
   const startMs = row.start ? dayStart(row.start) : NaN;
-  const ok = value !== null && !errors.start && Number.isFinite(startMs);
-  const who = row.name.trim() || "This person";
-  const first = startMs + periodMs(row.freq);
+  const ms = periodMs(row.freq);
+  // "Last payday": the start one period back, so a full period's pay is ready on day one.
+  const lastPayday = addDays(today(), -Math.round(ms / DAY));
   return (
     <div className="person-row">
       <div className="row row-2">
-        <Field label="Name" error={touched ? errors.name : null}>
-          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="Mary Okafor" maxLength={60} autoComplete="off" />
+        <Field label="Name" hint="Kept in this browser only, so you see names instead of wallet addresses." error={touched ? errors.name : null}>
+          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="Alex Rivera" maxLength={60} autoComplete="off" />
         </Field>
-        <Field label="Their wallet address" error={touched ? errors.address : null}>
+        <Field label="Their wallet address" hint="They copy it from their wallet's Receive screen." error={touched ? errors.address : null}>
           <input value={row.address} onChange={(e) => set({ address: e.target.value })} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
         </Field>
       </div>
       <div className="row row-2">
-        <Field label="Amount each payday" error={touched ? errors.amount : null}>
+        <Field label="Pay each payday" hint="What they get each payday. PayDay's fee comes from the balance, not their pay." error={touched ? errors.amount : null}>
           <div className="money-input">
             {token.dollars && <span aria-hidden>$</span>}
-            <input inputMode="decimal" value={row.amount} onChange={(e) => set({ amount: e.target.value })} placeholder={token.dollars ? "500.00" : "250"} />
+            <input inputMode="decimal" value={row.amount} onChange={(e) => set({ amount: e.target.value })} placeholder={token.dollars ? "1,200.00" : "250"} />
             {!token.dollars && <span aria-hidden>ADA</span>}
           </div>
         </Field>
-        <Field label="Started (or starts)" hint={`Up to ${MAX_BACK_DAYS} days back: pay already earned is ready to claim.`} error={touched ? errors.start : null}>
-          <input type="date" value={row.start} min={earliestStart()} onChange={(e) => set({ start: e.target.value })} />
+        <Field label="Started (or starts)" hint={touched && errors.start ? undefined : startLine(value, ms, startMs, token) || `Up to ${MAX_BACK_DAYS} days back.`} error={touched ? errors.start : null}>
+          <DateField label="Start date" value={row.start} min={earliestStart()} onChange={(start) => set({ start })} quick={[{ label: "Today", value: today() }, { label: "Last payday", value: lastPayday }]} />
         </Field>
       </div>
       <div className="field">
         <span className="field-label">How often</span>
         <Choice name={`freq-${row.key}`} value={row.freq} options={FREQUENCIES.map((f) => ({ id: f.id, label: f.label }))} onChange={(freq) => set({ freq })} />
+        <span className="field-hint">Monthly pays every 30 days.</span>
       </div>
-      {ok && (
-        <p className="sentence">
-          Pay <strong>{row.name.trim() || "this person"}</strong> <strong>{money(value!, token)}</strong> {cadence(first, periodMs(row.freq))}.{" "}
-          {startMs < Date.now() ? (
-            <>
-              {who} has earned <strong>{money(earnedSoFar(value!, periodMs(row.freq), startMs), token)}</strong> so far.
-            </>
-          ) : (
-            <>First payday {dateShort(first)}.</>
-          )}
-        </p>
-      )}
       <button type="button" className="btn btn-ghost btn-small" onClick={onRemove}>
-        Remove {row.name.trim() ? row.name.trim().split(" ")[0] : "this person"}
+        Remove {row.name.trim() ? row.name.trim().split(" ")[0] : "this team member"}
       </button>
     </div>
   );
@@ -123,7 +197,7 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
   const max = Math.max(list.length, 1);
   const errors = {
     name: name.trim() ? null : "Give your payroll a name, like your team or company.",
-    approvers: list.length === 0 ? "Add at least one person who approves changes (you can add yourself)." : bad ? "One of these isn't a wallet address on the test network. They start with addr_test1." : null,
+    approvers: list.length === 0 ? "Add at least one approver (you can add yourself)." : bad ? "One of these isn't a wallet address on the test network. They start with addr_test1." : null,
     needed: Number.isInteger(n) && n >= 1 && n <= max ? null : `Pick a number from 1 to ${max}.`,
   };
   const peopleOk = rows.every((r) => rowValid(r, token, rows));
@@ -132,9 +206,9 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
   const owedNow = totalEarnedSoFar(people);
 
   return (
-    <section className="card">
+    <section className="card" id="set-up">
       <h2>Set up payroll</h2>
-      <p className="muted">One-time setup. Your team's money sits in the payroll account until people claim their pay.</p>
+      <p className="muted">One-time setup. Your team's money sits in the payroll balance until team members collect their pay.</p>
       {!conn && <Notice tone="info">Your wallet is your sign-in. Connect it above to set up payroll: you'll be the first approver.</Notice>}
       <form
         onSubmit={(e) => {
@@ -150,19 +224,14 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
           });
         }}
       >
-        <Field label="Payroll name" error={touched ? errors.name : null}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Studio payroll" maxLength={40} />
+        <Field label="Team name" hint="Shown at the top of PayDay, like Northwind Studio. Kept in this browser." error={touched ? errors.name : null}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" maxLength={40} />
         </Field>
         <div className="field">
           <span className="field-label">Pay people in</span>
-          <Choice
-            name="token"
-            value={token.id}
-            options={TOKENS.map((t) => ({ id: t.id, label: t.label, hint: t.blurb }))}
-            onChange={(id) => setToken(tokenById(id))}
-          />
+          <Choice name="token" value={token.id} options={TOKENS.map((t) => ({ id: t.id, label: t.label, hint: t.blurb }))} onChange={(id) => setToken(tokenById(id))} />
         </div>
-        <Field label="Who approves changes" hint="Wallet addresses, one per line. You're filled in; add anyone else who should OK adding or removing people and moving money out." error={touched ? errors.approvers : null}>
+        <Field label="Approvers" hint="Wallet addresses, one per line. You're filled in; add anyone else who should OK adding or removing team members and moving money out." error={touched ? errors.approvers : null}>
           <textarea rows={3} value={approvers} onChange={(e) => setApprovers(e.target.value)} placeholder="addr_test1…" spellCheck={false} />
         </Field>
         {list.length > 0 && (
@@ -188,13 +257,13 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
             + Add me
           </button>
         )}
-        <Field label={`Approvals needed (of ${list.length || 1})`} hint="How many of them must OK a change." error={touched ? errors.needed : null}>
+        <Field label={`Approvals needed (of ${list.length || 1})`} hint={`How many approvers must OK a change ("${Math.min(Math.max(n || 1, 1), max)} of ${max} approve changes"). The app signs with one wallet for now, so keep it at 1 here.`} error={touched ? errors.needed : null}>
           <input className="input-short" inputMode="numeric" value={needed} onChange={(e) => setNeeded(e.target.value)} />
         </Field>
         <div className="field">
-          <span className="field-label">People to pay</span>
-          <p className="muted">
-            Optional. People listed now can start up to {MAX_BACK_DAYS} days back, so pay they've already earned is ready to claim. {ADDED_LATER_NOTE}
+          <span className="field-label">Team members</span>
+          <p className="muted small" style={{ margin: 0 }}>
+            Optional. Team members listed now can start up to {MAX_BACK_DAYS} days back, so pay they've already earned is ready to collect. {ADDED_LATER_NOTE.replace("People", "Team members")}
           </p>
           {rows.map((r) => (
             <NewPersonRow
@@ -208,15 +277,16 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
             />
           ))}
           <button type="button" className="btn btn-ghost btn-small" onClick={() => setRows((rs) => [...rs, newRow()])}>
-            + Add a person
+            + Add a team member
           </button>
         </div>
         {people.length > 0 && (
           <p className="sentence">
             Earned so far, everyone: <strong>{money(owedNow, token)}</strong>.{" "}
-            {owedNow > 0n ? "After you create the payroll, fund at least this much, plus Payday's fee, so it can be claimed right away." : "Nothing is owed yet."}
+            {owedNow > 0n ? "After you create the payroll, add at least this much, plus PayDay's fee, so it can be collected right away." : "Nothing is owed yet."}
           </p>
         )}
+        <p className="review">Review before you sign: your wallet shows the details and asks you to sign. Nothing is sent until you do.</p>
         <button className="btn btn-primary" disabled={blocked}>{label("Create payroll")}</button>
       </form>
       {result}
@@ -224,11 +294,132 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
   );
 }
 
-function PersonRow({ p, payroll, conn, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; onChange: () => void }) {
-  const { blocked, label, run, result } = useAction(p.end === undefined ? "Pay stopped." : "Removed.");
-  const next = nextPayday(p.start, p.periodMs, Date.now(), p.end);
+// ---- the team home ----
+
+function Strip({ payroll, feeBps, now }: { payroll: Payroll; feeBps: number; now: number }) {
+  const people = planPeople(payroll);
+  const next = upcoming(people, payroll.balance, feeBps, now, 1)[0];
+  const list: Todo[] = todos(people, payroll.balance, feeBps, now, (a) => money(a, payroll.token));
+  const short = next ? !next.covered : owedNowWithFee(people, feeBps) > payroll.balance;
+  return (
+    <section className={`strip ${short ? "strip-short" : ""}`} data-testid="strip">
+      <div className="strip-main">
+        {next ? (
+          <>
+            <span>Next payday <strong className="nowrap">{dayLabel(next.date)}</strong></span>
+            <span className="sep" aria-hidden>·</span>
+            <span className="nowrap">{money(next.due, payroll.token)} due</span>
+            <span className="sep" aria-hidden>·</span>
+            {next.covered ? <span className="ok-text nowrap">Covered ✓</span> : <span className="short-text nowrap">Short {money(-next.balanceAfter, payroll.token)} ✗</span>}
+          </>
+        ) : (
+          <span>No paydays scheduled. Add a team member to start paying.</span>
+        )}
+      </div>
+      {list.length > 0 && (
+        <div className="todos">
+          {list.map((t) => (
+            <button key={t.id} type="button" className="todo" onClick={() => goTo(t.id === "add" ? "add-member" : "add-funds")}>
+              {t.text}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Tiles({ payroll, feeBps, now }: { payroll: Payroll; feeBps: number; now: number }) {
+  const owed = payroll.people.reduce((s, p) => s + p.owed, 0n);
+  const paid = payroll.people.reduce((s, p) => s + p.paid, 0n);
+  const next = upcoming(planPeople(payroll), payroll.balance, feeBps, now, 1)[0];
+  const t = payroll.token;
+  return (
+    <div className="tiles">
+      <Tile testId="tile-balance" label="Balance" value={money(payroll.balance, t)} sub={coversDays(planPeople(payroll), payroll.balance, feeBps, now) ? "Covers the next 30 days" : "Less than 30 days of pay"} />
+      <Tile testId="tile-owed" label="Owed now" value={money(owed, t)} sub="Ready to collect" />
+      <Tile testId="tile-paid" label="Paid to date" value={money(paid, t)} sub="Collected by the team" />
+      <Tile testId="tile-next" label="Next payday" value={next ? dayLabel(next.date) : "None"} sub={next ? `${money(next.due, t)} due` : "No one scheduled"} />
+    </div>
+  );
+}
+
+function Upcoming({ payroll, feeBps, now }: { payroll: Payroll; feeBps: number; now: number }) {
+  const people = planPeople(payroll);
+  const rows = upcoming(people, payroll.balance, feeBps, now, 4);
+  const firstShort = rows.find((r) => !r.covered);
+  const t = payroll.token;
+  return (
+    <section className="card" aria-label="Upcoming paydays">
+      <div className="card-head">
+        <h2>Upcoming</h2>
+        {rows.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() =>
+              download(
+                "payday-top-up-reminders.ics",
+                topUpReminders(upcoming(people, payroll.balance, feeBps, now, 12).map((u) => ({ date: u.date, dueText: money(u.due, t) })), { payrollName: payroll.name, appUrl: appUrl() }),
+                "text/calendar",
+              )
+            }
+          >
+            Add top-up reminders to my calendar
+          </button>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <p className="muted">No paydays coming up. Add a team member and their paydays show here, with what each costs.</p>
+      ) : (
+        <>
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Payday</th>
+                <th className="num">Pay</th>
+                <th className="num">Fee ({pct(feeBps)})</th>
+                <th className="num">Due</th>
+                <th className="num">Balance after</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.date} className={r.covered ? "" : "row-short"}>
+                  <td className="cell-main">
+                    <strong className="nowrap">{dayLabel(r.date)}</strong>
+                    {r === firstShort && <span className="runs-out"><Chip tone="red">Runs out {monthDay(r.date)}</Chip></span>}
+                    <span className="member-addr" style={{ fontFamily: "inherit" }}>{r.people.map((x) => (x.startsWith("addr_") ? shortAddress(x) : x)).join(", ")}</span>
+                  </td>
+                  <td className="num" data-label="Pay">{money(r.pay, t)}</td>
+                  <td className="num" data-label="Fee">{money(r.fee, t)}</td>
+                  <td className="num" data-label="Due">{money(r.due, t)}</td>
+                  <td className="num" data-label="Balance after">{money(r.balanceAfter, t)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small" style={{ margin: "8px 0 0" }}>
+            Due is pay plus PayDay's {pct(feeBps)} fee. The balance first keeps what's ready to collect now ({money(owedNowWithFee(people, feeBps), t)} with fees).
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function statusOf(p: Person, payroll: Payroll, feeBps: number, now: number): { tone: "green" | "amber" | "blue" | "grey"; text: string } {
+  if (p.end !== undefined) return { tone: "grey", text: p.end <= now ? "Pay stopped" : "Stopping" };
+  if (p.owed > 0n && owedNowWithFee(planPeople(payroll), feeBps) > payroll.balance) return { tone: "amber", text: "Waiting for funds" };
+  if (p.owed > 0n) return { tone: "blue", text: "Ready to collect" };
+  return { tone: "green", text: "Active" };
+}
+
+function MemberRow({ p, payroll, conn, feeBps, now, onChange }: { p: Person; payroll: Payroll; conn: Connected | null; feeBps: number; now: number; onChange: () => void }) {
+  const { blocked, label, run, result, hasResult } = useAction(p.end === undefined ? "Pay stopped." : "Removed.");
   const stopped = p.end !== undefined;
-  const removable = stopped && p.end! <= Date.now() - 30_000 && p.owed === 0n;
+  const removable = stopped && p.end! <= now - 30_000 && p.owed === 0n;
+  const status = statusOf(p, payroll, feeBps, now);
   const act = (fn: (w: Connected["wallet"]) => Promise<string>) =>
     run(async () => {
       if (!conn) throw new Error(needWallet);
@@ -237,48 +428,121 @@ function PersonRow({ p, payroll, conn, onChange }: { p: Person; payroll: Payroll
       return hash;
     });
   return (
-    <li>
-      <div className="person-main">
-        <strong>{displayName(p.address, p.name)}</strong>
-        <span>
-          {money(p.amount, payroll.token)} {cadence(p.start, p.periodMs)}
-        </span>
-      </div>
-      <div className="person-sub muted small">
-        {next ? `Next payday ${dateShort(next)}` : `Pay stopped ${dateShort(p.end!)}`} · {money(p.paid, payroll.token)} paid so far
-        {p.owed > 0n && ` · ${money(p.owed, payroll.token)} waiting to be claimed`}
-      </div>
-      <div className="person-actions">
-        {!stopped && (
-          <button className="btn btn-ghost btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded))}>
-            {label("Stop pay")}
-          </button>
-        )}
-        {removable && (
-          <button className="btn btn-ghost btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded))}>
-            {label("Remove from payroll")}
-          </button>
-        )}
-        {stopped && !removable && <span className="muted small">They keep what they earned. Remove them once it's all claimed.</span>}
-      </div>
-      <Details rows={[["Wallet", p.address]]} />
-      {result}
-    </li>
+    <>
+      <tr>
+        <td className="cell-main">
+          <div className="member">
+            <Avatar name={p.name} address={p.address} />
+            <div style={{ minWidth: 0 }}>
+              <span className="member-name">{displayName(p.address, p.name)}</span>
+              <span className="member-addr" title={p.address}>{shortAddress(p.address)}</span>
+            </div>
+          </div>
+        </td>
+        <td data-label="Pay">
+          <span>
+            <span className="nowrap">{money(p.amount, payroll.token)}</span> <span className="muted small nowrap">{cadence(p.start, p.periodMs)}</span>
+          </span>
+        </td>
+        <td className="num" data-label="Paid to date">{money(p.paid, payroll.token)}</td>
+        <td className="num" data-label="Ready to collect">{money(p.owed, payroll.token)}</td>
+        <td data-label="Status"><Chip tone={status.tone}>{status.text}</Chip></td>
+        <td className="actions-cell">
+          {!stopped && (
+            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+              {label("Stop pay")}
+            </button>
+          )}
+          {removable && (
+            <button className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded))}>
+              {label("Remove")}
+            </button>
+          )}
+          {stopped && !removable && <span className="muted small">Keeps what they earned</span>}
+        </td>
+      </tr>
+      {hasResult && (
+        <tr>
+          <td colSpan={6} className="cell-main">{result}</td>
+        </tr>
+      )}
+    </>
   );
 }
 
-function People({ payroll, conn, onChange }: { payroll: Payroll; conn: Connected | null; onChange: () => void }) {
-  if (payroll.people.length === 0) return <p className="muted">No one on payroll yet. Add your first person below.</p>;
+/** Who approves changes: every approver's address, with "you" marked. */
+function Approvers({ payroll, conn }: { payroll: Payroll; conn: Connected | null }) {
+  let me: string | null = null;
+  try {
+    me = conn ? keyOf(conn.address) : null;
+  } catch {
+    me = null;
+  }
   return (
-    <ul className="people">
-      {payroll.people.map((p) => (
-        <PersonRow key={p.address + p.index} p={p} payroll={payroll} conn={conn} onChange={onChange} />
-      ))}
-    </ul>
+    <div className="approvers">
+      <p className="muted small" style={{ margin: 0 }}>
+        <strong>{payroll.approvalsNeeded} of {payroll.approvers.length} approve changes</strong>, including moving money out. Approvers:
+      </p>
+      <ul className="small mono">
+        {payroll.approvers.map((k, i) => (
+          <li key={k}>
+            {/* Yours: the address you're connected with (the contract keeps only its key). */}
+            {k === me && conn ? conn.address : payroll.approverAddresses[i]}
+            {k === me ? " (you)" : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null; token: Token; payroll: Payroll | null; onChange: () => void }) {
+function Members({ payroll, conn, feeBps, now, onChange }: { payroll: Payroll; conn: Connected | null; feeBps: number; now: number; onChange: () => void }) {
+  return (
+    <section className="card" aria-label="Team members">
+      <div className="card-head">
+        <h2>Team members</h2>
+        <Chip tone="blue">{payroll.approvalsNeeded} of {payroll.approvers.length} approve changes</Chip>
+      </div>
+      {!payroll.mine && (
+        <Notice tone="warn">
+          {NOT_MINE_LABEL}. You didn't create this payroll in this browser. Its approvers below can move money out of it, so only add funds if you know every one of them.
+        </Notice>
+      )}
+      {payroll.people.length === 0 ? (
+        <p className="muted">No one on payroll yet. Add your first team member below.</p>
+      ) : (
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Team member</th>
+              <th>Pay</th>
+              <th className="num">Paid to date</th>
+              <th className="num">Ready to collect</th>
+              <th>Status</th>
+              <th><span className="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {payroll.people.map((p) => (
+              <MemberRow key={p.address + p.index} p={p} payroll={payroll} conn={conn} feeBps={feeBps} now={now} onChange={onChange} />
+            ))}
+          </tbody>
+        </table>
+      )}
+      {/* Someone else's payroll: every approver stays in view (they can move its money). Yours folds away. */}
+      {payroll.mine ? (
+        <details className="details" style={{ marginTop: 10 }}>
+          <summary>Approvers</summary>
+          <Approvers payroll={payroll} conn={conn} />
+        </details>
+      ) : (
+        <Approvers payroll={payroll} conn={conn} />
+      )}
+    </section>
+  );
+}
+
+function AddMember({ conn, token, payroll, feeBps, onChange }: { conn: Connected | null; token: Token; payroll: Payroll | null; feeBps: number; onChange: () => void }) {
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [amount, setAmount] = useState("");
@@ -292,18 +556,27 @@ function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null;
   const errors = {
     name: name.trim() ? null : "Who are you paying?",
     address: isPreprodAddress(address) ? null : "Paste their wallet address. Ask them for it; it starts with addr_test1.",
-    amount: value ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : "Enter an amount in ADA, like 250.",
+    amount: value ? null : token.dollars ? "Enter an amount, like 1,200 or 62.50." : "Enter an amount in ADA, like 250.",
     start: start && start >= today() ? null : "Pick today or a later date.",
   };
   const valid = Object.values(errors).every((x) => !x);
-  const first = Number.isFinite(startMs) ? startMs + periodMs(freq) : NaN;
-  const who = name.trim() || "this person";
+  const ms = periodMs(freq);
+  const first = Number.isFinite(startMs) ? startMs + ms : NaN;
+  const who = name.trim() || "this team member";
+  const now = Date.now();
+  // The team's next payday, as a quick pick (adding later can't start in the past).
+  const teamNext = payroll ? Math.min(...payroll.people.flatMap((p) => paydaysOf({ ...p, owed: p.owed }, now, now + 60 * DAY).slice(0, 1)), Infinity) : Infinity;
+  const quick = [{ label: "Today", value: today() }, ...(Number.isFinite(teamNext) ? [{ label: "Team's next payday", value: localDate(teamNext) }] : [])];
+  // Warn, never block: would this person push the balance under 30 days of pay?
+  const under30 =
+    valid && payroll && value
+      ? !coversDays([...planPeople(payroll), { address, amount: value, periodMs: ms, start: Math.max(startMs, now), owed: 0n }], payroll.balance, feeBps, now)
+      : false;
 
   return (
-    <section className="card">
-      <h2>Add a person</h2>
-      <p className="muted">They get paid on schedule and claim it from their own wallet, whenever they like.</p>
-      <p className="muted">{ADDED_LATER_NOTE}</p>
+    <section className="card" id="add-member">
+      <h2>Add a team member</h2>
+      <p className="muted small">They're paid on schedule and collect it from their own wallet, whenever they like. {ADDED_LATER_NOTE.replace("People", "Team members")}</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -313,85 +586,77 @@ function AddPerson({ conn, token, payroll, onChange }: { conn: Connected | null;
             if (!conn) throw new Error(needWallet);
             if (!payroll) throw new Error("Set up your payroll first.");
             rememberName(address.trim(), name);
-            const hash = await payday.addPerson(conn.wallet, payroll.id, { address: address.trim(), amount: value!, periodMs: periodMs(freq), start: startMs, approvalsNeeded: payroll.approvalsNeeded });
+            const hash = await payday.addPerson(conn.wallet, payroll.id, { address: address.trim(), amount: value!, periodMs: ms, start: startMs, approvalsNeeded: payroll.approvalsNeeded });
             onChange();
             return hash;
           });
         }}
       >
-        <Field label="Name" error={touched ? errors.name : null}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Mary Okafor" maxLength={60} autoComplete="off" />
+        <Field label="Name" hint="Kept in this browser only, so you see names instead of wallet addresses." error={touched ? errors.name : null}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Nair" maxLength={60} autoComplete="off" />
         </Field>
-        <Field label="Their wallet address" error={touched ? errors.address : null}>
+        <Field label="Their wallet address" hint="They copy it from their wallet's Receive screen. It starts with addr_test1." error={touched ? errors.address : null}>
           <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
         </Field>
         <div className="row row-2">
-          <Field label="Amount each payday" error={touched ? errors.amount : null}>
+          <Field label="Pay each payday" hint={`PayDay's ${pct(feeBps)} fee comes from the balance, not their pay.`} error={touched ? errors.amount : null}>
             <div className="money-input">
               {token.dollars && <span aria-hidden>$</span>}
-              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "500.00" : "250"} />
+              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "1,200.00" : "250"} />
               {!token.dollars && <span aria-hidden>ADA</span>}
             </div>
           </Field>
-          <Field label="Starts" error={touched ? errors.start : null}>
-            <input type="date" value={start} min={today()} onChange={(e) => setStart(e.target.value)} />
+          <Field label="Starts" hint={Number.isFinite(first) && !(touched && errors.start) ? `First payday: ${dayLabel(first)}.` : "Today or later."} error={touched ? errors.start : null}>
+            <DateField label="Start date" value={start} min={today()} onChange={setStart} quick={quick} />
           </Field>
         </div>
         <div className="field">
           <span className="field-label">How often</span>
           <Choice name="freq" value={freq} options={FREQUENCIES.map((f) => ({ id: f.id, label: f.label }))} onChange={setFreq} />
+          <span className="field-hint">Monthly pays every 30 days.</span>
         </div>
         {value !== null && Number.isFinite(first) && (
-          <p className="sentence">
-            Pay <strong>{who}</strong> <strong>{money(value, token)}</strong> {cadence(first, periodMs(freq))}. First payday {dateShort(first)}.
+          <p className="review">
+            Review before you sign: pay <strong>{who}</strong> <strong>{money(value, token)}</strong> {cadence(first, ms)}, first payday {dayLabel(first)}. Your wallet asks you to sign; nothing is sent until you do.
           </p>
         )}
-        <button className="btn btn-primary" disabled={blocked}>{label(`Add ${name.trim() ? name.trim().split(" ")[0] : "person"}`)}</button>
+        {under30 && (
+          <Notice tone="warn">After adding {who}, the balance covers less than 30 days of pay. You can still add them; add funds soon.</Notice>
+        )}
+        <button className="btn btn-primary" disabled={blocked}>{label(`Add ${name.trim() ? name.trim().split(" ")[0] : "team member"}`)}</button>
       </form>
       {result}
     </section>
   );
 }
 
-function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payroll: Payroll | null; token: Token; onChange: () => void }) {
+function AddFunds({ conn, payroll, token, feeBps, onChange }: { conn: Connected | null; payroll: Payroll | null; token: Token; feeBps: number; onChange: () => void }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   useEffect(() => setConfirmed(false), [payroll?.id]);
-  const { blocked: sending, label, run, result } = useAction("Payroll funded.");
+  const { blocked: sending, label, run, result } = useAction("Funds added.");
   const value = parseMoney(amount, token);
-  const err = value ? null : "Enter an amount, like 1000.";
+  const err = value ? null : "Enter an amount, like 1,000.";
   const blocked = payroll ? fundBlocked(payroll, confirmed) : null;
-
-  const owedNow = payroll ? payroll.people.reduce((s, p) => s + p.owed, 0n) : 0n;
-
-  // Rough runway: balance divided by what the payroll pays per week.
-  let runway: string | null = null;
-  if (payroll && payroll.people.length > 0) {
-    const perWeek = payroll.people.reduce((s, p) => s + (p.amount * 604_800_000n) / BigInt(p.periodMs), 0n);
-    if (perWeek > 0n) {
-      const weeks = Number(payroll.balance / perWeek);
-      runway = weeks < 1 ? "Less than a week of pay left. Add funds soon." : `Enough for about ${weeks} week${weeks === 1 ? "" : "s"} of pay.`;
-    }
-  }
+  const now = Date.now();
+  const firstShort = payroll ? upcoming(planPeople(payroll), payroll.balance, feeBps, now, 12).find((u) => !u.covered) : undefined;
+  const owedNow = payroll ? owedNowWithFee(planPeople(payroll), feeBps) : 0n;
 
   return (
-    <section className="card">
-      <h2>Fund payroll</h2>
+    <section className="card" id="add-funds">
+      <h2>Add funds</h2>
       {payroll ? (
-        <>
-          <p>
-            Balance <strong>{money(payroll.balance, payroll.token)}</strong>. <span className="muted">{runway}</span>
-          </p>
-          {owedNow > 0n && (
-            <p className="sentence">
-              Earned so far and not yet claimed: <strong>{money(owedNow, payroll.token)}</strong>.
-              {payroll.balance < owedNow && <> Add at least {money(owedNow - payroll.balance, payroll.token)} more, plus Payday's fee, so it can all be claimed now.</>}
-            </p>
-          )}
-        </>
+        <p className="muted small">
+          Balance <strong>{money(payroll.balance, payroll.token)}</strong>.{" "}
+          {owedNow > payroll.balance
+            ? `Add at least ${money(owedNow - payroll.balance, payroll.token)} so everyone can collect what's ready now.`
+            : firstShort
+              ? `Covers pay until ${dayLabel(firstShort.date)}; add ${money(-firstShort.balanceAfter, payroll.token)} to cover that payday.`
+              : "Covers every payday in the next few weeks."}
+        </p>
       ) : (
-        <p className="muted">Add money so people can claim their pay.</p>
+        <p className="muted small">Add money so your team can collect their pay.</p>
       )}
       <form
         className="inline-form"
@@ -408,7 +673,7 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
           });
         }}
       >
-        <Field label="Amount" error={touched ? err : null}>
+        <Field label="Amount" hint="From your wallet into the payroll balance. Your wallet asks you to sign." error={touched ? err : null}>
           <div className="money-input">
             {token.dollars && <span aria-hidden>$</span>}
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1,000" />
@@ -429,55 +694,27 @@ function Fund({ conn, payroll, token, onChange }: { conn: Connected | null; payr
   );
 }
 
-/** Who approves changes: every approver's address, with "you" marked. */
-function Approvers({ payroll, conn }: { payroll: Payroll; conn: Connected | null }) {
-  let me: string | null = null;
-  try {
-    me = conn ? keyOf(conn.address) : null;
-  } catch {
-    me = null;
-  }
-  return (
-    <div className="approvers">
-      <p className="muted small">
-        {payroll.approvalsNeeded} of {payroll.approvers.length} approve changes, including moving money out. Approvers:
-      </p>
-      <ul className="small mono">
-        {payroll.approvers.map((k, i) => (
-          <li key={k}>
-            {/* Yours: the address you're connected with (the contract keeps only its key). */}
-            {k === me && conn ? conn.address : payroll.approverAddresses[i]}
-            {k === me ? " (you)" : ""}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 /** Switch between payrolls; ones you didn't create are labelled. */
 function Switcher({ list, openId, onOpen }: { list: Payroll[]; openId: string | null; onOpen: (id: string) => void }) {
   if (list.length <= 1 && list.every((p) => p.mine)) return null;
   return (
     <section className="card">
       <h2>Your payrolls</h2>
-      <ul className="people">
-        {list.map((p) => (
-          <li key={p.id}>
-            <div className="person-main">
-              <strong>{p.mine ? p.name : NOT_MINE_LABEL}</strong>
-              <span className="muted small">{p.approvalsNeeded} of {p.approvers.length} approve · {money(p.balance, p.token)}</span>
-            </div>
-            <div className="person-actions">
-              {p.id === openId ? (
-                <span className="muted small">Showing</span>
-              ) : (
-                <button type="button" className="btn btn-ghost btn-small" onClick={() => onOpen(p.id)}>Open</button>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
+      <table className="data">
+        <tbody>
+          {list.map((p) => (
+            <tr key={p.id}>
+              <td className="cell-main">
+                <strong>{p.mine ? p.name : NOT_MINE_LABEL}</strong>
+                <span className="member-addr" style={{ fontFamily: "inherit" }}>{p.approvalsNeeded} of {p.approvers.length} approve · {money(p.balance, p.token)}</span>
+              </td>
+              <td className="actions-cell">
+                {p.id === openId ? <span className="muted small">Showing</span> : <button type="button" className="btn btn-small" onClick={() => onOpen(p.id)}>Open</button>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
@@ -497,11 +734,11 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
     <section className="card">
       <h2>Test dollars</h2>
       <p className="muted">
-        This demo runs on Cardano's test network and pays in pdUSD, a test dollar with no value. Get {dollars.toLocaleString("en-US")} for this wallet to fund a payroll, once a day.
+        This demo runs on Cardano's test network and pays in pdUSD, a test dollar with no value. Get {dollars.toLocaleString("en-US")} for this wallet to add funds to a payroll, once a day.
       </p>
       <button
         type="button"
-        className="btn btn-ghost"
+        className="btn"
         disabled={busy}
         onClick={async () => {
           setBusy(true);
@@ -530,52 +767,46 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
   );
 }
 
-export default function PayrollScreen({ conn }: { conn: Connected | null }) {
-  const [list, setList] = useState<Payroll[]>([]);
-  const [openId, setOpenId] = useState<string | null>(null);
+export default function PayrollScreen({ conn, list, openId, setOpenId, loadErr, reload }: {
+  conn: Connected | null;
+  list: Payroll[];
+  openId: string | null;
+  setOpenId: (id: string) => void;
+  loadErr: string | null;
+  reload: () => void;
+}) {
   const [token, setToken] = useState<Token>(TOKENS[0]);
+  const [feeBps, setFeeBps] = useState(50);
   const payroll = list.find((p) => p.id === openId) ?? null;
-
-  const [loadErr, setLoadErr] = useState<string | null>(null);
-  const reload = () => {
-    setLoadErr(null);
-    payday
-      .myPayrolls(conn?.wallet ?? null)
-      .then((l) => {
-        setList(l);
-        // Keep what's open; else the newest payroll this browser created. Never someone else's by default.
-        setOpenId((prev) => (prev && l.some((p) => p.id === prev) ? prev : defaultPayrollId(l)));
-      })
-      .catch((e) => setLoadErr(plainError(e)));
-  };
-  const { version } = useSync();
-  useEffect(reload, [conn, version]);
+  useEffect(() => {
+    payday.feeBps().then(setFeeBps).catch(() => undefined);
+  }, []);
   useEffect(() => {
     if (payroll) setToken(payroll.token);
   }, [payroll?.id]);
+  const now = Date.now();
 
   return (
     <div className="stack">
+      <HowItWorks />
+      <Checklist conn={conn} payroll={list.find((p) => p.mine) ?? null} />
       {loadErr && <Notice tone="error">{loadErr}</Notice>}
       <Switcher list={list} openId={openId} onOpen={setOpenId} />
       {!list.some((p) => p.mine) && <SetUp conn={conn} token={token} setToken={setToken} onCreated={reload} />}
       {payroll && (
-        <section className="card">
-          <div className="card-head">
-            <h2>{payroll.name}</h2>
-            <span className="muted small">{payroll.approvalsNeeded} of {payroll.approvers.length} approve changes</span>
-          </div>
-          {!payroll.mine && (
-            <Notice tone="warn">
-              {NOT_MINE_LABEL}. You didn't create this payroll in this browser. Its approvers below can move money out of it, so only add funds if you know every one of them.
-            </Notice>
-          )}
-          <Approvers payroll={payroll} conn={conn} />
-          <People payroll={payroll} conn={conn} onChange={reload} />
-        </section>
+        <>
+          <Strip payroll={payroll} feeBps={feeBps} now={now} />
+          <Tiles payroll={payroll} feeBps={feeBps} now={now} />
+          <Upcoming payroll={payroll} feeBps={feeBps} now={now} />
+          <Members payroll={payroll} conn={conn} feeBps={feeBps} now={now} onChange={reload} />
+        </>
       )}
-      <AddPerson conn={conn} token={actionToken(payroll, token)} payroll={payroll} onChange={reload} />
-      <Fund conn={conn} payroll={payroll} token={actionToken(payroll, token)} onChange={reload} />
+      {payroll && (
+        <div className="grid-2">
+          <AddMember conn={conn} token={actionToken(payroll, token)} payroll={payroll} feeBps={feeBps} onChange={reload} />
+          <AddFunds conn={conn} payroll={payroll} token={actionToken(payroll, token)} feeBps={feeBps} onChange={reload} />
+        </div>
+      )}
       <TestDollars conn={conn} onGot={reload} />
     </div>
   );
