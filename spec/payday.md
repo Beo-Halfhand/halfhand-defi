@@ -207,7 +207,12 @@ Off-chain notes:
   for the fee address. The app shows that amount before the payee claims.
 - Set the claim's validity lower bound close to the current time (claims
   count earned pay up to it) and its upper bound close too (senior reserves
-  are counted up to it).
+  are counted up to it). The ledger checks the bounds against its newest
+  block, not the clock, and blocks can be a minute apart: open the window
+  (`Claim`, `RemovePayee`, and the claim quote) at the clock less 20 s or the
+  newest block's time, whichever is earlier, so it is never in the ledger's
+  future (`OutsideValidityIntervalUTxO` with the ledger's slot before
+  `invalidBefore`, preprod 12-11). Close it 2 minutes after the clock.
 - Recompute indexes after a `RemovePayee`; check a new payee can actually sign
   or run their script before adding them.
 - Pots are found by NFT. Before trusting one, check the `payday` parameters

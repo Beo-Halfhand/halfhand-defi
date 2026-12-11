@@ -124,6 +124,12 @@ export class FakeLedger {
     }
     if (m || /^txs\/[0-9a-f]{64}$/.test(path)) return notFound(); // not landed yet
     if (/^assets\/[0-9a-f]+\/(transactions|history|addresses)$/.test(path)) return json([]); // payment history: none here
+    // The newest block, 30 s behind the clock (blocks are ~20 s apart on preprod): a claim's window opens at it.
+    if (path === "blocks/latest") {
+      const time = Math.floor(Date.now() / 1000) - 30;
+      const hash = this.height.toString(16).padStart(64, "0");
+      return json({ time, height: this.height, hash, slot: time - 1_655_683_200, epoch: 300, epoch_slot: 1, slot_leader: "pool1", size: 0, tx_count: 0, output: "0", fees: "0", block_vrf: "vrf", op_cert: null, op_cert_counter: null, previous_block: hash, next_block: null, confirmations: 0 });
+    }
     this.missing.push(`${req.method()} ${path}`);
     return notFound();
   }

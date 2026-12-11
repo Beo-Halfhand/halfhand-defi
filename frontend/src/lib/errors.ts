@@ -44,11 +44,28 @@ function ledgerText(cause: unknown): string {
   return text;
 }
 
+// "OutsideValidityIntervalUTxO (ValidityInterval {invalidBefore = SJust (SlotNo 105), invalidHereafter = …}) (SlotNo 103)":
+// the window, then the slot of the network's newest block, which it checks against.
+const VALIDITY = /OutsideValidityIntervalUTxO \(ValidityInterval \{invalidBefore = (?:SJust \(SlotNo (\d+)\)|SNothing), invalidHereafter = (?:SJust \(SlotNo \d+\)|SNothing)\}\) \(SlotNo (\d+)\)/;
+
+/** The network's newest block is before the window opens: it hasn't caught up with the clock yet (preprod, 12-11). */
+function tooEarly(text: string): boolean {
+  const m = text.match(VALIDITY);
+  return !!m && m[1] !== undefined && BigInt(m[2]) < BigInt(m[1]);
+}
+
 /** "The network refused this payment: <why>." for a submit the ledger turned down, else null. */
 export function ledgerRefusal(err: unknown): string | null {
   const e = err as { code?: string; cause?: unknown };
   if (e?.code !== "REJECTED") return null;
   const text = ledgerText(e.cause);
+  // Not "too late": the network's newest block is behind the clock. Nothing went out; the buttons are back on.
+  if (tooEarly(text))
+    return (
+      "The network hasn't caught up yet: its newest block is a little behind, so it couldn't take this payment yet. " +
+      "Nothing was sent and no money moved. Wait a minute and collect again (or press the same button again). " +
+      "(Ledger: OutsideValidityIntervalUTxO, too early)"
+    );
   const found = [...text.matchAll(LEDGER_NAME), ...text.matchAll(LEDGER_NAME_LOOSE)].map((m) => m[1]);
   const names = [...new Set(found)].filter((n) => !/^(Conway)?Utx(o|ow|os)Failure$/.test(n));
   const why = LEDGER_REASONS.find(([re]) => re.test(text))?.[1];

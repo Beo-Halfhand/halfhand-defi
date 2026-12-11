@@ -33,6 +33,30 @@ describe("errors: the ledger's reason, in plain words", () => {
     expect(plainError(rejected("… (OutsideValidityIntervalUTxO …)"))).toContain("its time window had closed");
   });
 
+  // Preprod bot run 2, 12-11: the node's own words. Its slot (…103) is before the window opens (…105).
+  const window = (before: string, after: string, slot: string) =>
+    `"{\\"contents\\":{\\"era\\":\\"ShelleyBasedEraConway\\",\\"error\\":[\\"ConwayUtxowFailure (UtxoFailure (OutsideValidityIntervalUTxO (ValidityInterval {invalidBefore = ${before}, invalidHereafter = ${after}}) (SlotNo ${slot})))\\"],\\"kind\\":\\"ShelleyTxValidationError\\"}}"`;
+  it("too early (the network's newest block is before the window opens): it hasn't caught up; wait a minute and collect again", () => {
+    const m = plainError(rejected(window("SJust (SlotNo 141333105)", "SJust (SlotNo 141333244)", "141333103")));
+    expect(m).toContain("The network hasn't caught up yet");
+    expect(m).toContain("Nothing was sent and no money moved");
+    expect(m).toContain("Wait a minute and collect again");
+    expect(m).not.toContain("too late");
+    expect(m).not.toContain("had closed");
+    expect(m).toContain("(Ledger: OutsideValidityIntervalUTxO, too early)");
+  });
+  it("too late (past the window's close) and unreadable windows keep the closed-window words", () => {
+    for (const late of [
+      window("SJust (SlotNo 100)", "SJust (SlotNo 200)", "200"),
+      window("SNothing", "SJust (SlotNo 200)", "250"),
+      '"… (OutsideValidityIntervalUTxO …)"',
+    ]) {
+      const m = plainError(rejected(late));
+      expect(m).toContain("its time window had closed");
+      expect(m).not.toContain("hasn't caught up");
+    }
+  });
+
   it("an unknown refusal still shows the ledger's own words", () => {
     const m = plainError(rejected("ApplyTxError (ConwayUtxowFailure (SomethingNewUTxO 42))"));
     expect(m).toContain("The network refused this payment.");

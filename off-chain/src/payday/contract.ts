@@ -317,6 +317,24 @@ export class PaydayContract {
 
   // ------------------------------------------------------------ helpers
 
+  /**
+   * Where a claim's or a removal's time window opens: the clock less
+   * LOWER_SLACK_MS, or the time of the network's newest block if that is
+   * earlier. The ledger checks the window against its newest block, not the
+   * clock, and blocks can be a minute apart; a window opening after that block
+   * is refused as too early (preprod, 12-11). An earlier start only counts
+   * less pay as earned. If the newest block can't be read, the clock rule stands.
+   */
+  private async windowStart(now: number): Promise<number> {
+    const fromClock = now - LOWER_SLACK_MS;
+    try {
+      const tipMs = Number((await this.provider.fetchBlockInfo("latest"))?.time) * 1000;
+      return Number.isFinite(tipMs) && tipMs > 0 ? Math.min(fromClock, tipMs) : fromClock;
+    } catch {
+      return fromClock;
+    }
+  }
+
   private async signerHashes(signers?: string[]): Promise<string[]> {
     if (signers && signers.length) return signers;
     const { changeAddress } = await this.builder.readPayer(this.wallet);
@@ -475,7 +493,7 @@ export class PaydayContract {
     const pot = await this.pot(potId);
     const p = pot.datum.payees[index];
     if (!p) throw new Error("That person isn't on this payroll.");
-    const now = this.clock() - LOWER_SLACK_MS;
+    const now = await this.windowStart(this.clock());
     if (p.end === null) throw new Error("Stop their pay first.");
     if (p.end > now) throw new Error("Their pay hasn't stopped yet. Try again after the stop time.");
     if (p.claimed < earned(p, p.end))
@@ -523,8 +541,8 @@ export class PaydayContract {
    */
   async quote(potId: string, index: number) {
     const [pot, { fee }] = await Promise.all([this.pot(potId), this.feeSettings()]);
-    const now = this.clock() - LOWER_SLACK_MS;
-    const q = claimable(pot.datum.payees, index, pot.balance, fee.feeBps, now, now + LOWER_SLACK_MS + this.upperMs);
+    const clock = this.clock();
+    const q = claimable(pot.datum.payees, index, pot.balance, fee.feeBps, await this.windowStart(clock), clock + this.upperMs);
     const payee = pot.datum.payees[index];
     const separateFee = q.fee > 0n && !!payee && fee.feeAddress !== payee.address;
     const feeAda = separateFee ? payOutput(fee.feeAddress, pot.datum.unit, q.fee, await this.utxoCostPerByte()).addedAda : 0n;
@@ -543,7 +561,7 @@ export class PaydayContract {
     const payee = pot.datum.payees[index];
     if (!payee) throw new Error("That person isn't on this payroll.");
     const now = this.clock();
-    const from = now - LOWER_SLACK_MS;
+    const from = await this.windowStart(now);
     const until = now + this.upperMs;
     const q = claimable(pot.datum.payees, index, pot.balance, settings.fee.feeBps, from, until);
     if (q.owed === 0n) throw new Error("Nothing to claim yet. Pay arrives at the end of each pay period.");
