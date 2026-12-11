@@ -44,9 +44,41 @@ describe("errors: the ledger's reason, in plain words", () => {
     expect(ledgerRefusal(e)).toContain("(Ledger: BadInputsUTxO)");
   });
 
-  it("an unknown outcome says don't press again", () => {
+  it("an unknown outcome says it may still go through and not to send again", () => {
     const e = Object.assign(new Error("…"), { code: "SUBMIT_FAILED" });
-    expect(plainError(e)).toContain("Don't press the button again");
+    expect(plainError(e)).toContain("It may still go through");
+    expect(plainError(e)).toContain("Don't send it again");
+  });
+
+  // Mesh 2.0.1's own messages for these codes (TxPlanError in @meshsdk/transaction).
+  const NO_REBUILD = "Do not build another transaction to retry it: a new build may select other inputs, and both may land.";
+  const planError = (code: string, message: string) => Object.assign(new Error(message), { name: "TxPlanError", code });
+
+  it("CONFIRM_TIMEOUT: plain words, may still land, don't send again (not Mesh's raw text)", () => {
+    const m = plainError(planError("CONFIRM_TIMEOUT", `the transaction was not found in a block within 120000 ms: this does not mean that it will not land, and the same call looks again. ${NO_REBUILD}`));
+    expect(m).toContain("hasn't recorded this payment yet");
+    expect(m).toContain("It may still go through");
+    expect(m).toContain("Don't send it again");
+    expect(m).not.toContain("Something went wrong");
+    expect(m).not.toContain("120000");
+  });
+
+  it("CANNOT_OBSERVE: plain words, may have gone through", () => {
+    const m = plainError(planError("CANNOT_OBSERVE", "the provider cannot search for a transaction (fetchTxInfo): use another provider"));
+    expect(m).toContain("may have gone through");
+    expect(m).toContain("Don't send it again");
+    expect(m).not.toContain("fetchTxInfo");
+  });
+
+  it("SCRIPT_FAILED: the collateral was used; never 'turn collateral on'", () => {
+    const m = plainError(planError("SCRIPT_FAILED", "the transaction is in a block with is_valid = false: a script failed and the collateral was taken"));
+    expect(m).toContain("Payday's contract refused it");
+    expect(m).toContain("safety deposit (collateral) was used");
+    expect(m).not.toMatch(/turned on|turn it on|settings/);
+  });
+
+  it("a plain collateral error (not SCRIPT_FAILED) still says how to turn it on", () => {
+    expect(plainError(new Error("no collateral set in the wallet"))).toContain("turned on");
   });
 
   it("leaves other errors as they were", () => {

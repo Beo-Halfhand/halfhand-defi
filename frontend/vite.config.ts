@@ -8,7 +8,7 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 import wasm from "vite-plugin-wasm";
 
 import { faucetPlugin } from "./faucetServer";
-import { chooseProvider } from "./provider";
+import { chooseProvider, proxyTarget, redactedProxyError } from "./provider";
 
 // The provider key never reaches the browser. The dev/preview server reads it
 // from the root .env (the project's connection seam) and forwards the page's
@@ -26,34 +26,21 @@ for (const path of [resolve(__dirname, "../.env"), resolve(__dirname, ".env.loca
 const chosen = chooseProvider(process.env);
 
 function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
-  if (chosen.source === "demeter") {
-    const demeterKey = chosen.key;
-    return {
-      source: "demeter",
-      proxy: {
-        "/chain": {
-          target: `https://${demeterKey}.cardano-preprod.blockfrost-m1.demeter.run`,
-          changeOrigin: true,
-          rewrite: (p) => p.replace(/^\/chain/, "/api/v0"),
-        },
+  const to = proxyTarget(chosen);
+  if (!to) return { source: "none", proxy: {} };
+  return {
+    source: chosen.source,
+    proxy: {
+      "/chain": {
+        target: to.target,
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/chain/, "/api/v0"),
+        headers: to.headers,
+        // Our own line, with the key taken out (the host name never holds it).
+        configure: (proxy) => proxy.on("error", (err) => console.error(redactedProxyError(err, chosen.key))),
       },
-    };
-  }
-  if (chosen.source === "blockfrost") {
-    const blockfrostKey = chosen.key;
-    return {
-      source: "blockfrost",
-      proxy: {
-        "/chain": {
-          target: "https://cardano-preprod.blockfrost.io",
-          changeOrigin: true,
-          rewrite: (p) => p.replace(/^\/chain/, "/api/v0"),
-          headers: { project_id: blockfrostKey },
-        },
-      },
-    };
-  }
-  return { source: "none", proxy: {} };
+    },
+  };
 }
 
 const { source, proxy } = chainProxy();

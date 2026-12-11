@@ -59,11 +59,26 @@ export function ledgerRefusal(err: unknown): string | null {
   );
 }
 
+// After these, the payment may still go through. The app keeps the money
+// buttons off and keeps reading the chain until it knows (lib/send.ts).
+const STILL_CHECKING = "Payday keeps the money buttons off and keeps checking the network until it knows. Don't send it again, from here or anywhere else.";
+const UNCLEAR: Record<string, string> = {
+  SUBMIT_FAILED: `We couldn't tell whether the network took this payment. It may still go through. ${STILL_CHECKING}`,
+  CONFIRM_TIMEOUT: `The network hasn't recorded this payment yet, after two minutes. It may still go through. ${STILL_CHECKING}`,
+  CANNOT_OBSERVE: `We can't see from here whether the network recorded this payment. It may have gone through. ${STILL_CHECKING}`,
+};
+/** The tx is in a block, marked failed: the ledger took the collateral and nothing else happened. */
+export const SCRIPT_FAILED_TEXT =
+  "The network recorded this, but Payday's contract refused it, so no payroll money moved. " +
+  "Your wallet's safety deposit (collateral) was used to cover the failed check, as the network does for a refused contract. " +
+  "Refresh the page before you try again.";
+
 export function plainError(err: unknown): string {
   const refusal = ledgerRefusal(err);
   if (refusal) return refusal;
-  if ((err as { code?: string })?.code === "SUBMIT_FAILED")
-    return "We couldn't tell whether the network took this payment. Don't press the button again: wait two minutes, then refresh. If the balance changed, it went through.";
+  const code = (err as { code?: unknown })?.code;
+  if (typeof code === "string" && UNCLEAR[code]) return UNCLEAR[code];
+  if (code === "SCRIPT_FAILED") return SCRIPT_FAILED_TEXT;
   const e = err as { code?: number; info?: string; message?: string; status?: number; response?: { status?: number; data?: unknown } };
   const text = String(e?.info ?? e?.message ?? (typeof err === "string" ? err : "")).trim();
   const lower = text.toLowerCase();

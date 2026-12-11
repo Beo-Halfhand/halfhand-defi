@@ -1,7 +1,7 @@
 import { deserializeAddress } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { approverAddress, approverShown, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
+import { actionToken, approverAddress, approverShown, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 
 const ME = "ab".repeat(28);
 const STRANGER = "cd".repeat(28);
@@ -86,5 +86,16 @@ describe("approverShown: the address that was entered, not one rebuilt from the 
 
   it("skips addresses of other keys and things that aren't addresses", () => {
     expect(approverShown(KEY, ["not an address", null, undefined, approverAddress("11".repeat(28)), ENTERED])).toBe(ENTERED);
+  });
+});
+
+describe("actionToken: amounts are read in the open payroll's token", () => {
+  const usd = { id: "usd", decimals: 6 };
+  const odd = { id: "odd", decimals: 0 };
+  it("uses the open payroll's token, not the Set up chooser's", () => {
+    expect(actionToken({ token: odd }, usd)).toBe(odd);
+  });
+  it("falls back to the chooser when no payroll is open", () => {
+    expect(actionToken(null, usd)).toBe(usd);
   });
 });

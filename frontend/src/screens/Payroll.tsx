@@ -7,7 +7,7 @@ import { displayName, rememberName, shortAddress } from "../lib/people";
 import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
 import { ADDED_LATER_NOTE, earliestStart, earnedSoFar, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
 import { faucetStatus, getTestDollars } from "../lib/faucet";
-import { defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
+import { actionToken, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dateShort, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { plainError } from "../lib/errors";
@@ -574,8 +574,8 @@ export default function PayrollScreen({ conn }: { conn: Connected | null }) {
           <People payroll={payroll} conn={conn} onChange={reload} />
         </section>
       )}
-      <AddPerson conn={conn} token={token} payroll={payroll} onChange={reload} />
-      <Fund conn={conn} payroll={payroll} token={token} onChange={reload} />
+      <AddPerson conn={conn} token={actionToken(payroll, token)} payroll={payroll} onChange={reload} />
+      <Fund conn={conn} payroll={payroll} token={actionToken(payroll, token)} onChange={reload} />
       <TestDollars conn={conn} onGot={reload} />
     </div>
   );

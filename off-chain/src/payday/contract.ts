@@ -383,6 +383,9 @@ export class PaydayContract {
     const value: Record<string, bigint> = { [potId]: 1n };
     // An empty deposit is fine: the builder adds the ADA the pot needs to exist.
     if (input.deposit > 0n) value[unitKey(unit)] = input.deposit;
+    // The validator doesn't read the range here; the bound only closes the window
+    // in which a send whose result was unclear can still land.
+    const upper = this.clock() + this.upperMs;
 
     const built = await this.builder.build(
       [
@@ -398,6 +401,7 @@ export class PaydayContract {
           assets: { [name]: 1n },
           policyId: this.scripts.paydayHash,
         }),
+        validity({ until: upper }),
         ...signers.map((keyHash) => guard.pubKey({ keyHash })),
       ],
       { payer: this.wallet },
@@ -428,7 +432,7 @@ export class PaydayContract {
     );
   };
 
-  /** Add funds (any one team member). */
+  /** Add funds (any one team member). Valid until the upper bound, so a deposit whose send was unclear can't land later. */
   topUp = async (potId: string, amount: bigint, signer?: string): Promise<BuiltTx> => {
     if (amount <= 0n) throw new Error("Add more than zero.");
     const pot = await this.pot(potId);
@@ -439,6 +443,7 @@ export class PaydayContract {
       [
         this.spendPot(pot, potAction.topUp()),
         await this.continuation(pot, pot.datum, value),
+        validity({ until: this.clock() + this.upperMs }),
         guard.pubKey({ keyHash: (await this.signerHashes(signer ? [signer] : undefined))[0] }),
       ],
       { payer: this.wallet },

@@ -6,7 +6,7 @@ import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberNam
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
 import { approverShown, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
-import { confirming, refreshAll, until } from "./sync";
+import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import { tokenByUnit, type Token } from "./tokens";
 import { walletBalance, type Balance } from "./wallet";
 
@@ -114,24 +114,33 @@ async function myKeyHash(w: BrowserWallet) {
   return keyHashOf(await w.getChangeAddress());
 }
 
-/**
- * Sign with the wallet, send, and wait until the network has it: never "done"
- * on the wallet's say-so. Then wait until the chain reads show it (the payroll
- * now sits at this transaction's output), and have every screen read again.
- * Every payroll action (set up, add, fund, stop, remove, claim) moves the
- * payroll, so its new place is the sign the reads have caught up.
- */
-async function signSendConfirm(built: { sign: () => Promise<unknown>; submit: () => Promise<unknown>; awaitInclusion: () => Promise<unknown>; txHash: string }) {
-  await built.sign();
-  await built.submit();
-  confirming(built.txHash);
-  try {
-    await built.awaitInclusion();
-    await until(async () => (await contractFor(null).pots()).some((p) => p.utxo.input.txHash === built.txHash));
-  } finally {
-    refreshAll();
-  }
-  return built.txHash;
+// Every payroll action (set up, add, fund, stop, remove, claim) moves the
+// payroll to the tx's output, so a payroll there is the sign the reads have
+// caught up. lib/send.ts keeps the money buttons off until the chain settles it.
+const look: ChainLook = {
+  shows: async (txHash) => (await contractFor(null).pots()).some((p) => p.utxo.input.txHash === txHash),
+  read: async (w) => {
+    const [info, tip, pots] = await Promise.all([
+      chainGet<{ valid_contract?: boolean }>(`txs/${w.txHash}`),
+      chainGet<{ time?: number }>("blocks/latest"),
+      contractFor(null).pots(),
+    ]);
+    const pot = w.potId ? pots.find((p) => p.id === w.potId) : undefined;
+    return {
+      tx: info === null ? "missing" : info.valid_contract === false ? "invalid" : "valid",
+      tipMs: typeof tip?.time === "number" ? tip.time * 1000 : null,
+      potAt: pot ? `${pot.utxo.input.txHash}#${pot.utxo.input.outputIndex}` : null,
+      potAtTx: pots.some((p) => p.utxo.input.txHash === w.txHash),
+    };
+  },
+};
+
+const signSendConfirm = (built: Sendable, potId: string | null) => sendAndConfirm(built, potId, look);
+
+/** On load: keep the money buttons off while a send this browser couldn't settle is still open. */
+export function resumeUnclearSends(): () => void {
+  if (record && !demoMode) resumeUnclear(look);
+  return followOtherTabs();
 }
 
 const POT_NAMES = "payday.payrollNames";
@@ -173,7 +182,7 @@ function toPayroll(p: Pot, mine: boolean): Payroll {
 /** Team actions need this many approvers; the app signs with the connected wallet only. */
 function oneApproverOnly(needed: number) {
   if (needed > 1)
-    throw new Error(`This payroll needs ${needed} approvers to sign. Signing together in the app isn't ready yet; for now set approvals to 1, or have the team use the command line.`);
+    throw new Error(`This payroll needs ${needed} approvers to sign. The app supports one approver for now: set approvals to 1.`);
 }
 
 // ---- example data (demo mode only; never mixed with real data) ----
@@ -212,34 +221,36 @@ export const payday = {
     const peopleError = setupPeopleError(people);
     if (peopleError) throw new Error(peopleError);
     const { built, potId } = await c.createPot({ team: { members, threshold: p.approvalsNeeded }, unit, deposit: 0n, payees: toPayees(people), signers: [me] });
-    const hash = await signSendConfirm(built);
+    // Remember the names before sending: if the result is unclear and it lands
+    // later, it still shows here as your payroll. A payroll that never lands
+    // leaves an unused entry, which nothing reads.
     rememberPotName(potId, p.name);
     rememberApproverAddresses(p.approvers);
     for (const x of people) rememberName(x.address, x.name);
-    return hash;
+    return signSendConfirm(built, potId);
   },
 
   addPerson: async (w: BrowserWallet, payrollId: string, p: { address: string; amount: bigint; periodMs: number; start: number; approvalsNeeded: number }) => {
     oneApproverOnly(p.approvalsNeeded);
     const built = await contractFor(w).addPayee(payrollId, { address: p.address, amount: p.amount, period: p.periodMs, start: p.start });
-    return signSendConfirm(built);
+    return signSendConfirm(built, payrollId);
   },
 
   /** Add money. A payroll you didn't create is funded only with `confirmedNotMine`. */
   fund: async (w: BrowserWallet, payroll: Payroll, amount: bigint, confirmedNotMine = false) => {
     const blocked = fundBlocked(payroll, confirmedNotMine);
     if (blocked) throw new Error(blocked);
-    return signSendConfirm(await contractFor(w).topUp(payroll.id, amount));
+    return signSendConfirm(await contractFor(w).topUp(payroll.id, amount), payroll.id);
   },
 
   stopPay: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
-    return signSendConfirm(await contractFor(w).cancelPayee(payrollId, index));
+    return signSendConfirm(await contractFor(w).cancelPayee(payrollId, index), payrollId);
   },
 
   removePerson: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
-    return signSendConfirm(await contractFor(w).removePayee(payrollId, index));
+    return signSendConfirm(await contractFor(w).removePayee(payrollId, index), payrollId);
   },
 
   /**
@@ -282,7 +293,7 @@ export const payday = {
     const [mine] = await c.potsForPayee(await w.getChangeAddress());
     if (!mine) throw new Error("This wallet isn't on a payroll.");
     const { built } = await c.claim(mine.pot.id, mine.index);
-    return signSendConfirm(built);
+    return signSendConfirm(built, mine.pot.id);
   },
 
   /** Public payment history: claims on every payroll (or one), newest first. */

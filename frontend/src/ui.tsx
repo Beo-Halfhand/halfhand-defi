@@ -47,7 +47,7 @@ export function Details({ rows, txHash }: { rows: [string, string][]; txHash?: s
 
 /** Run an async action with a busy flag and a plain-words result line. */
 export function useAction(doneText = "Done.") {
-  const { pending } = useSync();
+  const { pending, unsure } = useSync();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tx, setTx] = useState<string | null>(null);
@@ -77,7 +77,8 @@ export function useAction(doneText = "Done.") {
   // Money buttons stay off while any transaction is confirming: the payroll
   // they'd act on is about to change.
   const blocked = busy || pending !== null;
-  const label = (idle: string) => (busy ? (pending ? "Confirming on chain…" : "Check your wallet…") : pending ? "Confirming on chain…" : idle);
+  const waiting = unsure ? "Checking the network…" : "Confirming on chain…";
+  const label = (idle: string) => (busy ? (pending ? waiting : "Check your wallet…") : pending ? waiting : idle);
   return { busy, blocked, label, run, result };
 }
 

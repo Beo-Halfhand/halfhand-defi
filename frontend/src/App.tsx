@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { BrowserWallet } from "@meshsdk/core";
 
 import { chainSource, providerIsPreprod } from "./lib/chain";
-import { plainError } from "./lib/errors";
+import { plainError, SCRIPT_FAILED_TEXT } from "./lib/errors";
 import { FAUCET_URL } from "./lib/format";
-import { demoMode, launching, payday, paymentsLive } from "./lib/payday";
+import { demoMode, launching, payday, paymentsLive, resumeUnclearSends } from "./lib/payday";
 import { shortAddress } from "./lib/people";
-import { useSync } from "./lib/sync";
+import { useSync, type Outcome } from "./lib/sync";
 import { money, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, type Balance, type WalletInfo } from "./lib/wallet";
 import History from "./screens/PaymentHistory";
@@ -15,6 +15,19 @@ import PayrollScreen from "./screens/Payroll";
 import { Details, Notice, SwitchAccountsHelp } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";
+/** How an unclear send ended, once the chain showed it. */
+function OutcomeNotice({ outcome }: { outcome: Outcome }) {
+  if (outcome === "landed") return <Notice tone="ok">Your last payment went through: the network recorded it. Every screen has been read again.</Notice>;
+  if (outcome === "gone")
+    return <Notice tone="info">Your last payment didn't go through: its time window closed and the network never recorded it, so no money moved. You can try again.</Notice>;
+  if (outcome === "scriptFailed") return <Notice tone="error">{SCRIPT_FAILED_TEXT}</Notice>;
+  return (
+    <Notice tone="warn">
+      Payday still can't tell whether your last payment went through. Check Payment history and the payroll balance before you try again.
+    </Notice>
+  );
+}
+
 const TABS: { id: Tab; label: string }[] = [
   { id: "payroll", label: "Payroll" },
   { id: "pay", label: "My pay" },
@@ -36,7 +49,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
-  const { pending, version } = useSync();
+  const { pending, unsure, version, outcome } = useSync();
+
+  // A send this browser couldn't settle (even before a reload) keeps the buttons off until the chain does.
+  useEffect(() => resumeUnclearSends(), []);
 
   // The header balance, read from the chain on connect and after every transaction.
   useEffect(() => {
@@ -123,11 +139,18 @@ export default function App() {
             Setup needed: the network connection isn't the Preprod test network. Check the key in <code>.env</code>, then restart <code>just frontend</code>.
           </Notice>
         )}
-        {pending && (
+        {pending && !unsure && (
           <Notice tone="info">
-            Confirming on chain… The network has accepted it. Every screen updates once it's recorded, usually within a minute.
+            Confirming on chain… Every screen updates once the network records it, usually within a minute.
           </Notice>
         )}
+        {pending && unsure && (
+          <Notice tone="warn">
+            Checking whether the network recorded your last payment. It may still go through, so the money buttons stay off until Payday can tell (usually a few
+            minutes). Don't send it again, from here or anywhere else.
+          </Notice>
+        )}
+        {!pending && outcome && <OutcomeNotice outcome={outcome} />}
         {demoMode && <Notice tone="warn">Example data. These people and payments aren't real.</Notice>}
         {launching && !demoMode && (
           <Notice tone="info">Payday is launching on the test network. Payments switch on in a minute or two; restart the app then.</Notice>

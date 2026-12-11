@@ -218,6 +218,14 @@ Off-chain notes:
   whose scripts passed, which is never created); the builder's local script
   check passes it, and the ledger refuses the transaction with
   `BadInputsUTxO`, on every retry (preprod, 12-10).
+- Give every transaction a short upper validity bound, also the ones whose
+  rule needs none (`Create`, `TopUp`; the validator doesn't read it there).
+  If a send's result is unclear (the submit's outcome is unknown, or it isn't
+  found in a block in time), it may still land. Until it is found, or the
+  chain's tip passes that bound, or the pot it spends moves to another
+  transaction, the app treats it as possibly landing and builds nothing new
+  (frontend `lib/send.ts`, `lib/watch.ts`). `RemovePayee` has only a lower
+  bound; for it, the pot moving settles the question.
 
 ## 7. Invariants
 

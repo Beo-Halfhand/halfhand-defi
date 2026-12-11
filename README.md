@@ -20,6 +20,9 @@ Beo Halfhand (solo).
    when the payroll is set up can start up to 90 days back, so pay they have
    already earned is ready at once. People added later start from that day,
    so nobody can cut ahead of pay already owed.
+   The contract and the off-chain library handle any number of approvers
+   (`sign({ signers })`); the app signs with one wallet, so in the app a
+   payroll has one approver for now.
 3. Alice opens the app and collects what she has earned so far. The contract
    works out the amount: whole pay periods since her start date, times her
    pay, minus what she has already taken. She can't take more.

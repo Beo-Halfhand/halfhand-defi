@@ -160,6 +160,8 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
       deposit: 100n * DOLLAR,
       signers: team.members.slice(0, 2),
     });
+    // An upper bound, so a setup whose send was unclear can't land much later.
+    expect(built.validity?.until).toBeTypeOf("number");
     await send(built, w.a, w.b);
     potId = id;
     const pot = await as("a").pot(potId);
@@ -187,7 +189,12 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90, 
   }, 120_000);
 
   it("funds payroll (a member) and tops up (another member, alone)", async () => {
-    await send(await as("a").topUp(potId, 50n * DOLLAR));
+    const deposit = await as("a").topUp(potId, 50n * DOLLAR);
+    // An upper bound, so a deposit whose send was unclear can't land much later (and be paid twice).
+    expect(deposit.validity?.until).toBeTypeOf("number");
+    // The app finds the payroll output a tx spends by this: the input whose value holds the payroll id (its NFT unit).
+    expect(deposit.inputs.filter((u) => potId in u.value)).toHaveLength(1);
+    await send(deposit);
     await send(await as("c").topUp(potId, 25n * DOLLAR));
     expect((await as("a").pot(potId)).balance).toBe(175n * DOLLAR);
   }, 120_000);

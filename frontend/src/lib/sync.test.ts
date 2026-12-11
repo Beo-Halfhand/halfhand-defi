@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { confirming, refreshAll, subscribe, syncState, until } from "./sync";
+import { confirming, refreshAll, subscribe, syncState, unsure, until } from "./sync";
 
 describe("sync: confirming, then every screen reads again", () => {
   it("confirming sets the pending tx; refreshAll clears it and bumps the version", () => {
@@ -10,9 +10,19 @@ describe("sync: confirming, then every screen reads again", () => {
     confirming("a1b2c3d4");
     expect(syncState().pending).toBe("a1b2c3d4");
     refreshAll();
-    expect(syncState()).toEqual({ pending: null, version: v + 1 });
+    expect(syncState()).toEqual({ pending: null, unsure: false, version: v + 1, outcome: null });
     expect(seen).toEqual(["a1b2c3d4", null]);
     stop();
+  });
+
+  it("unsure keeps the tx pending and flags it; refreshAll with an outcome clears both", () => {
+    unsure("a1b2c3d4");
+    expect(syncState()).toMatchObject({ pending: "a1b2c3d4", unsure: true });
+    refreshAll("gone");
+    expect(syncState()).toMatchObject({ pending: null, unsure: false, outcome: "gone" });
+    confirming("ffff");
+    expect(syncState().outcome).toBeNull();
+    refreshAll();
   });
 
   it("until: asks again until the chain shows it, treating errors as not yet", async () => {

@@ -59,3 +59,9 @@ export function fundBlocked(payroll: { mine: boolean } | null, confirmedNotMine:
     return "You didn't create this payroll. Check its approvers above: they can move money out of it. Tick the box to fund it anyway.";
   return null;
 }
+
+/**
+ * The token to read Fund and Add person amounts in: the open payroll's, never
+ * the Set up form's chooser (which can show beside someone else's payroll).
+ */
+export const actionToken = <T,>(payroll: { token: T } | null, chosen: T): T => (payroll ? payroll.token : chosen);

@@ -4,14 +4,21 @@
 // header, and no other money button can be pressed against stale state.
 import { useSyncExternalStore } from "react";
 
+/** How an unclear send ended, once the chain showed it (lib/watch.ts). */
+export type Outcome = "landed" | "gone" | "scriptFailed" | "stillUnknown";
+
 export type SyncState = {
   /** The transaction being confirmed, or null. While set, money buttons are off. */
   pending: string | null;
+  /** The send's result was unclear (it may or may not land): the app is reading the chain to find out. */
+  unsure: boolean;
   /** Bumped each time the chain should be read again. Screens reload on it. */
   version: number;
+  /** What the last unclear send turned out to be, until the next action. */
+  outcome: Outcome | null;
 };
 
-let state: SyncState = { pending: null, version: 0 };
+let state: SyncState = { pending: null, unsure: false, version: 0, outcome: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<SyncState>) => {
   state = { ...state, ...patch };
@@ -25,10 +32,12 @@ export const subscribe = (l: () => void) => {
 };
 export const useSync = (): SyncState => useSyncExternalStore(subscribe, syncState);
 
-/** The network accepted `txHash`; it isn't in what the app reads yet. */
-export const confirming = (txHash: string) => set({ pending: txHash });
-/** Read everything again (and stop confirming). */
-export const refreshAll = () => set({ pending: null, version: state.version + 1 });
+/** `txHash` is signed and being sent; it isn't in what the app reads yet. Money buttons go off. */
+export const confirming = (txHash: string) => set({ pending: txHash, unsure: false, outcome: null });
+/** The send's result is unclear: keep the buttons off while the chain is read. */
+export const unsure = (txHash: string) => set({ pending: txHash, unsure: true, outcome: null });
+/** Read everything again (and stop confirming), with how an unclear send ended, if it was one. */
+export const refreshAll = (outcome: Outcome | null = null) => set({ pending: null, unsure: false, version: state.version + 1, outcome });
 
 /**
  * Ask `check` every `everyMs` until it says yes or `forMs` runs out.

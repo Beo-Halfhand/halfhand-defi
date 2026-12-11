@@ -33,12 +33,12 @@ INDEXER_PORT=8080
 YACI_ADMIN_URL=http://localhost:10000
 ```
 
-Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
-devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
-Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
-interface contract's connection seam, owned by whichever component provisions a
-local endpoint.
+Off-chain components use this devnet only when asked for it by name
+(`--network devnet`, `network=devnet`, `just -f off-chain/Justfile test-devnet`);
+then its address is `INDEXER_URL` when set, else Yaci DevKit's own. Setting
+`INDEXER_URL` alone never switches them to the devnet: while it is set,
+preprod commands stop and say so, so a devnet left running can't be mixed up
+with preprod. Leave these keys blank or commented out when no devnet runs.
 
 ## Installing Yaci DevKit
 
