@@ -40,7 +40,19 @@ async function layoutProblems(page: Page): Promise<Problem[]> {
 
 const SCREENS: { id: string; url: string; wallet?: boolean; ready: (p: Page) => Promise<void> }[] = [
   { id: "payroll (example)", url: "/?demo#payroll", ready: (p) => expect(p.getByRole("heading", { name: "Upcoming" })).toBeVisible() },
-  { id: "my pay (example)", url: "/?demo#pay", ready: (p) => expect(p.getByRole("button", { name: "Collect my pay" })).toBeVisible() },
+  { id: "payroll (example, one team)", url: "/?demo&team=1#payroll", ready: (p) => expect(p.getByTestId("team-name")).toHaveText("Northwind Studio") },
+  { id: "my pay (example, two payrolls)", url: "/?demo#pay", ready: (p) => expect(p.getByRole("button", { name: "Collect from Lakeside Café" })).toBeVisible() },
+  {
+    id: "new payroll with a refused import (example)",
+    url: "/?demo#payroll",
+    ready: async (p) => {
+      await p.getByTestId("new-payroll").click();
+      await p.getByText("Import from a spreadsheet").click();
+      await p.getByRole("textbox", { name: "Paste rows" }).fill("name,wallet address,amount,how often,start date\nAlex Rivera,addr_test1qqq-typo,1200,weekly,\nSam Chen,addr_test1qqq-typo2,12x,fortnightly,");
+      await p.getByRole("button", { name: "Import rows" }).click();
+      await expect(p.getByText("Nothing imported.")).toBeVisible();
+    },
+  },
   { id: "history (example)", url: "/?demo#history", ready: (p) => expect(p.getByText("Alex Rivera").first()).toBeVisible() },
   { id: "payroll (signed out)", url: "/#payroll", ready: (p) => expect(p.getByRole("heading", { name: "Set up payroll" })).toBeVisible() },
   { id: "history (empty)", url: "/#history", ready: (p) => expect(p.getByText("No payments yet.")).toBeVisible() },

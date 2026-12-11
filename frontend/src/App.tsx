@@ -4,8 +4,8 @@ import { BrowserWallet } from "@meshsdk/core";
 import { chainSource, providerIsPreprod } from "./lib/chain";
 import { plainError, SCRIPT_FAILED_TEXT } from "./lib/errors";
 import { FAUCET_URL } from "./lib/format";
-import { DEMO_ADDRESS, DEMO_TEAM, demoMode, launching, payday, paymentsLive, resumeUnclearSends, type Payroll } from "./lib/payday";
-import { defaultPayrollId } from "./lib/payrolls";
+import { DEMO_ADDRESS, demoMode, launching, payday, paymentsLive, resumeUnclearSends, type Payroll } from "./lib/payday";
+import { defaultPayrollId, pickerLabels } from "./lib/payrolls";
 import { shortAddress } from "./lib/people";
 import { useSync, type Outcome } from "./lib/sync";
 import { money, tokenById } from "./lib/tokens";
@@ -56,6 +56,8 @@ export default function App() {
   // Your payrolls: the Payroll tab shows them, the header names your team.
   const [list, setList] = useState<Payroll[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  // "New payroll": the Set up form, for a wallet that already runs one.
+  const [creating, setCreating] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const reload = () => {
     setLoadErr(null);
@@ -69,9 +71,14 @@ export default function App() {
       .catch((e) => setLoadErr(plainError(e)));
   };
   useEffect(reload, [conn, version]);
-  const myTeam = list.find((p) => p.mine)?.name ?? null;
+  // Another wallet's payrolls are never shown under this one's choice.
+  useEffect(() => setCreating(false), [conn]);
+  const open = list.find((p) => p.id === openId) ?? null;
+  const runsOne = list.some((p) => p.mine);
+  // The header names the open payroll's team; someone else's payroll keeps its warning label.
+  const teamName = open ? pickerLabels(list)[list.indexOf(open)] : (list.find((p) => p.mine)?.name ?? null);
   const shownAddress = conn?.address ?? (demoMode ? DEMO_ADDRESS : null);
-  const teamName = demoMode ? DEMO_TEAM : myTeam;
+  const canCreate = (!!conn || demoMode) && runsOne;
 
   // A send this browser couldn't settle (even before a reload) keeps the buttons off until the chain does.
   useEffect(() => resumeUnclearSends(), []);
@@ -138,9 +145,43 @@ export default function App() {
             <Wordmark />
           </a>
           <div className="top-right">
+            {canCreate && (
+              <button
+                type="button"
+                className="btn btn-small btn-top"
+                data-testid="new-payroll"
+                onClick={() => {
+                  setCreating(true);
+                  go("payroll");
+                  setTimeout(() => document.getElementById("set-up")?.scrollIntoView({ block: "start" }), 0);
+                }}
+              >
+                + New payroll
+              </button>
+            )}
             {shownAddress && (
               <div className="team">
-                <span className="team-name" data-testid="team-name">{teamName ?? (conn ? "Signed in" : "")}</span>
+                {list.length > 1 ? (
+                  <select
+                    className="team-pick"
+                    aria-label="Payroll"
+                    data-testid="payroll-picker"
+                    value={creating ? "" : (openId ?? "")}
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      setOpenId(e.target.value);
+                      setCreating(false);
+                      go("payroll");
+                    }}
+                  >
+                    {(creating || !openId) && <option value="">{creating ? "New payroll" : "Pick a payroll"}</option>}
+                    {list.map((p, i) => (
+                      <option key={p.id} value={p.id}>{pickerLabels(list)[i]}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="team-name" data-testid="team-name">{teamName ?? (conn ? "Signed in" : "")}</span>
+                )}
                 <span className="addr-chip" title={shownAddress} data-testid="header-address">
                   {shortAddress(shownAddress)}
                 </span>
@@ -245,7 +286,21 @@ export default function App() {
           ))}
         </nav>
 
-        {tab === "payroll" && <PayrollScreen conn={conn} list={list} openId={openId} setOpenId={setOpenId} loadErr={loadErr} reload={reload} />}
+        {tab === "payroll" && (
+          <PayrollScreen
+            conn={conn}
+            list={list}
+            openId={openId}
+            setOpenId={(id) => {
+              setOpenId(id);
+              setCreating(false);
+            }}
+            creating={creating}
+            setCreating={setCreating}
+            loadErr={loadErr}
+            reload={reload}
+          />
+        )}
         {tab === "pay" && <MyPayScreen conn={conn} lovelace={balance?.lovelace ?? null} />}
         {tab === "history" && <History conn={conn} />}
       </main>

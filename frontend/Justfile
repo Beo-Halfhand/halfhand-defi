@@ -46,5 +46,11 @@ test-scenarios: _install
     @npx playwright install --only-shell chromium >/dev/null
     @BOT_REQUIRE_DEVNET=1 npx playwright test -c playwright.devnet.config.ts bot-scenarios
 
+# BOT_TEAM_RUNS=3,7 or 1-5 runs only some varied runs.
+# Teams on a local devnet: two payrolls per lead, CSV import, a member on both (walk-through, varied runs, chaos).
+test-teams: _install
+    @npx playwright install --only-shell chromium >/dev/null
+    @BOT_REQUIRE_DEVNET=1 npx playwright test -c playwright.devnet.config.ts bot-teams
+
 clean:
     @rm -rf node_modules dist

@@ -6,8 +6,9 @@ import { useEffect, useState } from "react";
 
 import type { Connected } from "../App";
 import { DateField } from "../DateField";
-import { addDays, ADDED_LATER_NOTE, earliestStart, earnedSoFar, localDate, MAX_BACK_DAYS, setupStartError, totalEarnedSoFar, type NewPerson } from "../lib/backpay";
+import { addDays, ADDED_LATER_NOTE, earliestStart, earnedSoFar, localDate, MAX_BACK_DAYS, totalEarnedSoFar } from "../lib/backpay";
 import { isMainnetAddress, isPreprodAddress, MAINNET_ADDRESS_TEXT } from "../lib/format";
+import { MAX_NAME, newRow, rowErrors, rowValid, toPerson, type Row } from "../lib/setupRows";
 import { download, topUpReminders } from "../lib/ics";
 import { faucetStatus, getTestDollars } from "../lib/faucet";
 import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
@@ -15,6 +16,7 @@ import { displayName, rememberName, shortAddress } from "../lib/people";
 import { checklist, coversDays, fundingPicks, needToCollect, owedWithFee, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
 import { actionToken, fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
+import { ImportPeople } from "./ImportPeople";
 import { refreshAll } from "../lib/sync";
 import { money, parseMoney, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { Avatar, Chip, Choice, Field, Notice, Tile, useAction, VerifyLink } from "../ui";
@@ -104,34 +106,6 @@ function Checklist({ conn, payroll }: { conn: Connected | null; payroll: Payroll
 
 // ---- people listed at setup (back pay allowed) ----
 
-type Row = { key: number; name: string; address: string; amount: string; freq: Frequency; start: string };
-let rowKey = 0;
-const newRow = (): Row => ({ key: ++rowKey, name: "", address: "", amount: "", freq: "weekly", start: today() });
-
-function rowErrors(r: Row, token: Token, rows: Row[]) {
-  const address = r.address.trim();
-  return {
-    name: r.name.trim() ? null : "Who are you paying?",
-    address: !isPreprodAddress(address)
-      ? isMainnetAddress(address) ? MAINNET_ADDRESS_TEXT : "Paste their wallet address. Ask them for it; it starts with addr_test1."
-      : rows.some((o) => o.key !== r.key && o.address.trim() === address && o.key < r.key)
-        ? "This wallet is already on the list."
-        : null,
-    amount: parseMoney(r.amount, token) ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : "Enter an amount in ADA, like 250.",
-    start: setupStartError(r.start),
-  };
-}
-
-const rowValid = (r: Row, token: Token, rows: Row[]) => Object.values(rowErrors(r, token, rows)).every((x) => !x);
-
-const toPerson = (r: Row, token: Token): NewPerson => ({
-  name: r.name.trim(),
-  address: r.address.trim(),
-  amount: parseMoney(r.amount, token)!,
-  periodMs: periodMs(r.freq),
-  start: dayStart(r.start),
-});
-
 /** The plain line under a start date. */
 function startLine(amount: bigint | null, ms: number, startMs: number, token: Token): string {
   if (!Number.isFinite(startMs)) return "";
@@ -152,7 +126,7 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
     <div className="person-row">
       <div className="row row-2">
         <Field label="Name" hint="Kept in this browser only, so you see names instead of wallet addresses." error={touched ? errors.name : null}>
-          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="Alex Rivera" maxLength={60} autoComplete="off" />
+          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="Alex Rivera" maxLength={MAX_NAME} autoComplete="off" />
         </Field>
         <Field label="Their wallet address" hint="They copy it from their wallet's Receive screen." error={touched ? errors.address : null}>
           <input value={row.address} onChange={(e) => set({ address: e.target.value })} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
@@ -182,7 +156,7 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
   );
 }
 
-function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; token: Token; setToken: (t: Token) => void; onCreated: () => void }) {
+function SetUp({ conn, token, setToken, onCreated, onCancel }: { conn: Connected | null; token: Token; setToken: (t: Token) => void; onCreated: (payrollId: string) => void; onCancel?: () => void }) {
   const [name, setName] = useState("");
   // Prefilled with you: you sign the setup, so you're an approver.
   const [approvers, setApprovers] = useState(conn?.address ?? "");
@@ -214,8 +188,15 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
 
   return (
     <section className="card" id="set-up">
-      <h2>Set up payroll</h2>
-      <p className="muted">One-time setup. Your team's money sits in the payroll balance until team members collect their pay.</p>
+      <div className="card-head">
+        <h2>{onCancel ? "New payroll" : "Set up payroll"}</h2>
+        {onCancel && (
+          <button type="button" className="btn btn-ghost btn-small" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+      <p className="muted">{onCancel ? "Its own team, balance and approvers. Up to 30 people each." : "Your team's money sits in the payroll balance until team members collect their pay."}</p>
       {!conn && <Notice tone="info">Your wallet is your sign-in. Connect it above to set up payroll: you'll be the first approver.</Notice>}
       <form
         onSubmit={(e) => {
@@ -224,10 +205,10 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
           if (!valid) return;
           run(async () => {
             if (!conn) throw new Error(needWallet);
-            const hash = await payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n, people });
+            const { txHash, payrollId } = await payday.createPayroll(conn.wallet, { name: name.trim(), token, approvers: list, approvalsNeeded: n, people });
             setRows([]);
-            onCreated();
-            return hash;
+            onCreated(payrollId);
+            return txHash;
           });
         }}
       >
@@ -271,8 +252,9 @@ function SetUp({ conn, token, setToken, onCreated }: { conn: Connected | null; t
         <div className="field">
           <span className="field-label">Team members</span>
           <p className="muted small" style={{ margin: 0 }}>
-            Optional. Team members listed now can start up to {MAX_BACK_DAYS} days back, so pay they've already earned is ready to collect. {ADDED_LATER_NOTE.replace("People", "Team members")}
+            Optional. Listed now, they can start up to {MAX_BACK_DAYS} days back; anyone added later starts today or later.
           </p>
+          <ImportPeople rows={rows} token={token} onImport={(next) => setRows(next)} />
           {rows.map((r) => (
             <NewPersonRow
               key={r.key}
@@ -726,7 +708,8 @@ function AddFunds({ conn, payroll, token, feeBps, onChange }: { conn: Connected 
 
 /** Switch between payrolls; ones you didn't create are labelled. */
 function Switcher({ list, openId, onOpen }: { list: Payroll[]; openId: string | null; onOpen: (id: string) => void }) {
-  if (list.length <= 1 && list.every((p) => p.mine)) return null;
+  // Your own payrolls are in the header picker; this list stays for any payroll someone else created (with its warning label).
+  if (list.every((p) => p.mine)) return null;
   return (
     <section className="card">
       <h2>Your payrolls</h2>
@@ -797,17 +780,22 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
   );
 }
 
-export default function PayrollScreen({ conn, list, openId, setOpenId, loadErr, reload }: {
+export default function PayrollScreen({ conn, list, openId, setOpenId, creating, setCreating, loadErr, reload }: {
   conn: Connected | null;
   list: Payroll[];
   openId: string | null;
   setOpenId: (id: string) => void;
+  /** "New payroll" pressed: the Set up form instead of the open payroll. */
+  creating: boolean;
+  setCreating: (on: boolean) => void;
   loadErr: string | null;
   reload: () => void;
 }) {
   const [token, setToken] = useState<Token>(TOKENS[0]);
   const [feeBps, setFeeBps] = useState(50);
-  const payroll = list.find((p) => p.id === openId) ?? null;
+  const runsOne = list.some((p) => p.mine);
+  const settingUp = creating || !runsOne;
+  const payroll = settingUp && runsOne ? null : (list.find((p) => p.id === openId) ?? null);
   useEffect(() => {
     payday.feeBps().then(setFeeBps).catch(() => undefined);
   }, []);
@@ -821,8 +809,21 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, loadErr, 
       <HowItWorks />
       <Checklist conn={conn} payroll={list.find((p) => p.mine) ?? null} />
       {loadErr && <Notice tone="error">{loadErr}</Notice>}
-      <Switcher list={list} openId={openId} onOpen={setOpenId} />
-      {!list.some((p) => p.mine) && <SetUp conn={conn} token={token} setToken={setToken} onCreated={reload} />}
+      {!creating && <Switcher list={list} openId={openId} onOpen={setOpenId} />}
+      {settingUp && (
+        <SetUp
+          // A fresh form each time New payroll is pressed.
+          key={creating ? "new" : "first"}
+          conn={conn}
+          token={token}
+          setToken={setToken}
+          onCancel={runsOne ? () => setCreating(false) : undefined}
+          onCreated={(id) => {
+            setOpenId(id);
+            reload();
+          }}
+        />
+      )}
       {payroll && (
         <>
           <Strip payroll={payroll} feeBps={feeBps} now={now} />

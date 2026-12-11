@@ -237,6 +237,12 @@ export class Wallets {
     this.all.set(name, w);
     return w;
   }
+  /** A wallet that only needs an address (a team member who never signs in this run): no faucet call. */
+  async addressOnly(name: string) {
+    const w = await newWallet(this.p);
+    this.all.set(name, w);
+    return w;
+  }
   address = (name: string) => this.all.get(name)!.address;
   use(name: string) {
     if (!this.all.has(name)) throw new Error(`no wallet ${name}`);

@@ -109,13 +109,26 @@ export class Bot {
 
   // ---------------------------------------------------------------- team side
 
-  async setUp(o: { team: string; approvers: string[]; members: { name: string; wallet: string; amount: string; freq: Freq; start: string }[] }) {
+  /**
+   * Set up a payroll through the form. `newPayroll`: press "+ New payroll" first
+   * (a wallet that already runs one). `csv`: import the team from a pasted block
+   * or a .csv file before (and besides) any typed `members`.
+   */
+  async setUp(o: {
+    team: string;
+    approvers: string[];
+    members: { name: string; wallet: string; amount: string; freq: Freq; start: string }[];
+    newPayroll?: boolean;
+    csv?: { paste?: string; file?: { name: string; text: string }; expectAdded: number };
+  }) {
     const p = this.page;
     await this.tab("Payroll");
+    if (o.newPayroll) await p.getByTestId("new-payroll").click();
     const card = p.locator("#set-up");
-    await expect(card.getByRole("heading", { name: "Set up payroll" })).toBeVisible();
+    await expect(card.getByRole("heading", { name: o.newPayroll ? "New payroll" : "Set up payroll" })).toBeVisible();
     await card.getByRole("textbox", { name: /^Team name/ }).fill(o.team);
     await card.getByText(/US dollars/).first().click();
+    if (o.csv) await this.importCsv(o.csv);
     await card.getByRole("textbox", { name: /^Approvers/ }).fill(o.approvers.map((w) => this.wallets.address(w)).join("\n"));
     for (const m of o.members) {
       await card.getByRole("button", { name: "+ Add a team member" }).click();
@@ -131,6 +144,32 @@ export class Bot {
     await card.getByRole("button", { name: "Create payroll" }).click();
     await this.settle(card);
     await expect(p.getByTestId("tile-balance")).toBeVisible({ timeout: 60_000 });
+    // The payroll just created is the one open.
+    if (o.newPayroll) await expect(p.getByTestId("payroll-picker").locator("option:checked")).toHaveText(o.team, { timeout: 30_000 });
+  }
+
+  /** Import from a spreadsheet on the open Set up form; all rows land or the test fails with the app's own words. */
+  async importCsv(c: { paste?: string; file?: { name: string; text: string }; expectAdded: number }) {
+    const card = this.page.locator("#set-up");
+    const box = card.getByTestId("import");
+    if (!(await box.evaluate((d) => (d as HTMLDetailsElement).open))) await box.getByText("Import from a spreadsheet").click();
+    if (c.file) await box.getByTestId("import-file").setInputFiles({ name: c.file.name, mimeType: "text/csv", buffer: Buffer.from(c.file.text, "utf8") });
+    else {
+      await box.getByRole("textbox", { name: "Paste rows" }).fill(c.paste ?? "");
+      await box.getByRole("button", { name: "Import rows" }).click();
+    }
+    // A file is read a moment later: wait for the outcome, then say the app's own words if it refused.
+    await expect(box.locator(".notice-ok, .notice-error").first()).toBeVisible({ timeout: 10_000 });
+    const err = box.locator(".notice-error");
+    if (await err.count()) throw new Error(`the import said: ${(await err.innerText()).trim()}`);
+    await expect(box.locator(".notice-ok")).toContainText(`Added ${c.expectAdded} team member`);
+  }
+
+  /** Open a payroll from the header picker (by team name). */
+  async pick(team: string) {
+    const picker = this.page.getByTestId("payroll-picker");
+    await picker.selectOption({ label: team });
+    await expect(picker.locator("option:checked")).toHaveText(team);
   }
 
   async addMember(m: { name: string; wallet?: string; address?: string; amount: string; freq: Freq; start?: string }) {
@@ -182,6 +221,22 @@ export class Bot {
     await this.tab("My pay");
     const card = this.page.locator("section.card", { has: this.page.getByRole("heading", { name: "My pay" }) });
     await expect(card.locator(".ready strong").or(card.getByTestId("not-on-payroll"))).toBeVisible({ timeout: 60_000 });
+    return card;
+  }
+
+  /** My pay with several payrolls: the card for one, by its name. */
+  async payCard(payroll: string) {
+    await this.tab("My pay");
+    const card = this.page.locator(`[data-testid="pay-card"][data-payroll="${payroll}"]`);
+    await expect(card.locator(".ready strong")).toBeVisible({ timeout: 60_000 });
+    return card;
+  }
+
+  async collectFrom(payroll: string) {
+    const card = await this.payCard(payroll);
+    await card.getByRole("button", { name: `Collect from ${payroll}` }).click();
+    await this.settle(card);
+    await expect(card.locator(".notice-ok")).toContainText("Paid.");
     return card;
   }
 

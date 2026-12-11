@@ -5,7 +5,7 @@ import { payrollActivity } from "./activity";
 import { chainGet, provider } from "./chain";
 import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberName } from "./people";
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
-import { approverShown, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
+import { approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import type { Activity } from "./records";
@@ -60,6 +60,9 @@ export type Payroll = {
 };
 
 export type MyPay = {
+  /** Which payroll and which place on it: Collect pays from exactly this one. */
+  payrollId: string;
+  index: number;
   token: Token;
   payrollName: string;
   earned: bigint;
@@ -219,6 +222,27 @@ const EXAMPLE_PAYROLL: Payroll = {
   approvers: ["you", "sam", "priya"], approverAddresses: [DEMO_ADDRESS, SAM, PRIYA], approvalsNeeded: 2,
   people: EXAMPLE_PEOPLE, mine: true,
 };
+// A second made-up team the same lead runs: shows the payroll picker and a person on two payrolls (Alex).
+export const DEMO_TEAM_2 = "Lakeside Café";
+const JORDAN = "addr_test1qdemo0jordan0lee0example0only0j3le";
+const MAYA = "addr_test1qdemo0maya0ortiz0example0only0m5oz";
+const DIEGO = "addr_test1qdemo0diego0alvarez0example0only0d7az";
+const EXAMPLE_PAYROLL_2: Payroll = {
+  id: "demo-2", name: DEMO_TEAM_2, token: EX, balance: $(5210),
+  approvers: ["you"], approverAddresses: [DEMO_ADDRESS], approvalsNeeded: 1, mine: true,
+  people: [
+    { index: 0, address: JORDAN, name: "Jordan Lee", amount: $(900), periodMs: 14 * DAY, start: NOW - 30 * DAY, paid: $(900), owed: $(900) },
+    { index: 1, address: MAYA, name: "Maya Ortiz", amount: $(650), periodMs: 7 * DAY, start: NOW - 16 * DAY, paid: $(650), owed: $(650) },
+    { index: 2, address: DIEGO, name: "Diego Alvarez", amount: $(1800), periodMs: 30 * DAY, start: NOW - 12 * DAY, paid: 0n, owed: 0n },
+    { index: 3, address: ALEX, name: "Alex Rivera", amount: $(400), periodMs: 14 * DAY, start: NOW - 15 * DAY, paid: 0n, owed: $(400) },
+  ],
+};
+const EXAMPLE_PAY: MyPay[] = [
+  { payrollId: "demo", index: 0, token: EX, payrollName: DEMO_TEAM, earned: $(3600), paid: $(2400), ready: $(1200), fee: $(6), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 23 * DAY + 28 * DAY, waitingForFunds: false, amount: $(1200), periodMs: 7 * DAY },
+  { payrollId: "demo-2", index: 3, token: EX, payrollName: DEMO_TEAM_2, earned: $(400), paid: 0n, ready: $(400), fee: $(2), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 15 * DAY + 28 * DAY, waitingForFunds: false, amount: $(400), periodMs: 14 * DAY },
+];
+/** In demo mode, `?team=1` shows one payroll only (the one-team screenshots), on My pay too. */
+const demoPayrolls = () => (new URLSearchParams(location.search).get("team") === "1" ? [EXAMPLE_PAYROLL] : [EXAMPLE_PAYROLL, EXAMPLE_PAYROLL_2]);
 
 export const payday = {
   /** The connected wallet's ADA and dollars, read from the chain. */
@@ -227,7 +251,8 @@ export const payday = {
     return walletBalance(w, (a) => provider.fetchAddressUTxOs(a), __USDCX_UNIT__);
   },
 
-  createPayroll: async (w: BrowserWallet, p: NewPayroll): Promise<string> => {
+  /** Set up a payroll; resolves once the chain shows it, with its id (to open it). */
+  createPayroll: async (w: BrowserWallet, p: NewPayroll): Promise<{ txHash: string; payrollId: string }> => {
     oneApproverOnly(p.approvalsNeeded);
     await sameAccount(w);
     if (!p.token.unit) throw new Error("Dollar payroll isn't set up on this server yet (no USDCX_UNIT). Pick ADA, or ask the operator.");
@@ -246,7 +271,7 @@ export const payday = {
     rememberPotName(potId, p.name);
     rememberApproverAddresses(p.approvers);
     for (const x of people) rememberName(x.address, x.name);
-    return signSendConfirm(built, potId);
+    return { txHash: await signSendConfirm(built, potId), payrollId: potId };
   },
 
   addPerson: async (w: BrowserWallet, payrollId: string, p: { address: string; amount: bigint; periodMs: number; start: number; approvalsNeeded: number }) => {
@@ -281,46 +306,66 @@ export const payday = {
    * browser created first (newest first), then ones someone else created.
    */
   myPayrolls: async (w: BrowserWallet | null): Promise<Payroll[]> => {
-    if (demoMode)
-      return [EXAMPLE_PAYROLL];
+    if (demoMode) return demoPayrolls();
     if (!w || !record) return [];
     const pots = await contractFor(w).potsForMember(await myKeyHash(w));
     return orderPayrolls(pots, Object.keys(potNames())).map((p) => toPayroll(p, p.mine));
   },
 
-  myPay: async (w: BrowserWallet | null): Promise<MyPay | null> => {
-    if (demoMode)
-      return { token: EX, payrollName: DEMO_TEAM, earned: $(3600), paid: $(2400), ready: $(1200), fee: $(6), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 23 * DAY + 28 * DAY, waitingForFunds: false, amount: $(1200), periodMs: 7 * DAY };
-    if (!w || !record) return null;
+  /**
+   * My pay: every payroll this wallet is paid from (matched on its signing
+   * key), each with its own amount ready and its own Collect. Sorted by name,
+   * so the list doesn't reshuffle when a payroll moves on chain.
+   */
+  myPays: async (w: BrowserWallet | null): Promise<MyPay[]> => {
+    if (demoMode) return EXAMPLE_PAY.filter((x) => demoPayrolls().some((p) => p.id === x.payrollId));
+    if (!w || !record) return [];
     const c = contractFor(w);
-    const [mine] = await c.potsForPayee(await w.getChangeAddress());
-    if (!mine) return null;
-    const q = await c.quote(mine.pot.id, mine.index);
-    const p = mine.pot.datum.payees[mine.index];
-    return {
-      token: toPayroll(mine.pot, false).token,
-      payrollName: potNames()[mine.pot.id] ?? "your team's payroll",
-      earned: p.claimed + q.owed,
-      paid: p.claimed,
-      ready: q.amount,
-      fee: q.fee,
-      feeBps: q.feeConfig.feeBps,
-      feeAda: q.feeAda,
-      nextPayday: nextPaydayOf(p.start, p.period, Date.now(), p.end ?? undefined),
-      waitingForFunds: q.short,
-      amount: p.amount,
-      periodMs: p.period,
-      end: p.end ?? undefined,
-    };
+    const spots = await c.potsForPayee(await w.getChangeAddress());
+    if (spots.length === 0) return [];
+    const names = potNames();
+    const pays = await Promise.all(
+      spots.map(async ({ pot, index }): Promise<MyPay> => {
+        const q = await c.quote(pot.id, index);
+        const p = pot.datum.payees[index];
+        return {
+          payrollId: pot.id,
+          index,
+          token: toPayroll(pot, false).token,
+          payrollName: names[pot.id] ?? "Your team's payroll",
+          earned: p.claimed + q.owed,
+          paid: p.claimed,
+          ready: q.amount,
+          fee: q.fee,
+          feeBps: q.feeConfig.feeBps,
+          feeAda: q.feeAda,
+          nextPayday: nextPaydayOf(p.start, p.period, Date.now(), p.end ?? undefined),
+          waitingForFunds: q.short,
+          amount: p.amount,
+          periodMs: p.period,
+          end: p.end ?? undefined,
+        };
+      }),
+    );
+    pays.sort((a, b) => a.payrollName.localeCompare(b.payrollName) || a.payrollId.localeCompare(b.payrollId) || a.index - b.index);
+    const labels = distinctNames(pays.map((x) => x.payrollName));
+    return pays.map((x, i) => ({ ...x, payrollName: labels[i] }));
   },
 
-  claim: async (w: BrowserWallet): Promise<string> => {
+  /**
+   * Collect from one payroll. The place on it is read again from the chain
+   * (someone removed from the list shifts the people after them), and must
+   * still be this wallet's.
+   */
+  claim: async (w: BrowserWallet, payrollId: string, index: number): Promise<string> => {
     await sameAccount(w);
     const c = contractFor(w);
-    const [mine] = await c.potsForPayee(await w.getChangeAddress());
-    if (!mine) throw new Error("This wallet isn't on a payroll.");
-    const { built } = await c.claim(mine.pot.id, mine.index);
-    return signSendConfirm(built, mine.pot.id);
+    const mine = (await c.potsForPayee(await w.getChangeAddress())).filter((x) => x.pot.id === payrollId);
+    if (mine.length === 0) throw new Error("This wallet isn't on that payroll any more. Reload the page to see your pay.");
+    const spot = mine.length === 1 ? mine[0] : mine.find((x) => x.index === index);
+    if (!spot) throw new Error("This payroll changed while you were looking. Reload the page, then collect again.");
+    const { built } = await c.claim(spot.pot.id, spot.index);
+    return signSendConfirm(built, spot.pot.id);
   },
 
   /** PayDay's fee rate (basis points), read from the fee settings on chain. */

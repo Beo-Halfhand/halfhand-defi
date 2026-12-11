@@ -38,11 +38,20 @@ test("example data (?demo) renders on every tab, with no console errors", async 
   await answerServer(page);
   await page.goto("/?demo");
   await expectRendered(page, errors);
-  await expect(page.getByTestId("team-name")).toHaveText("Northwind Studio");
+  // Two example teams: the header picker names them (never an address) and switches the screen.
+  const picker = page.getByTestId("payroll-picker");
+  await expect(picker.locator("option:checked")).toHaveText("Northwind Studio");
+  await expect(picker.locator("option")).toHaveText(["Northwind Studio", "Lakeside Café"]);
   await expect(page.getByTestId("tile-balance")).toContainText("$8,676.00");
   await expect(page.getByRole("heading", { name: "Upcoming" })).toBeVisible();
+  await picker.selectOption({ label: "Lakeside Café" });
+  await expect(page.getByTestId("tile-balance")).toContainText("$5,210.00");
+  await expect(page.getByTestId("new-payroll")).toBeVisible();
+  // My pay: Alex is on both, each with its own Collect.
   await page.getByRole("tab", { name: "My pay" }).click();
-  await expect(page.getByRole("button", { name: "Collect my pay" })).toBeEnabled();
+  await expect(page.getByTestId("pay-card")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Collect from Northwind Studio" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Collect from Lakeside Café" })).toBeEnabled();
   await page.getByRole("tab", { name: "Payment history" }).click();
   await expect(page.getByText("Alex Rivera", { exact: false }).first()).toBeVisible();
   expect(errors).toEqual([]);
@@ -67,7 +76,7 @@ test("a wallet signs in: its address in the header, its chain balance, setup pre
   await expect(page.getByText("to switch accounts, remove this site in Lace → Settings → Authorized DApps").first()).toBeVisible();
 
   // Setup: the approver box starts with you, marked (you).
-  await expect(page.locator("textarea")).toHaveValue(full);
+  await expect(page.getByRole("textbox", { name: /^Approvers/ })).toHaveValue(full);
   await expect(page.getByTestId("approver-preview")).toHaveText(`${full.slice(0, 12)}…${full.slice(-4)} (you)`);
   await expect(page.getByRole("button", { name: "+ Add me" })).toHaveCount(0);
 

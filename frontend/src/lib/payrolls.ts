@@ -65,3 +65,19 @@ export function fundBlocked(payroll: { mine: boolean } | null, confirmedNotMine:
  * the Set up form's chooser (which can show beside someone else's payroll).
  */
 export const actionToken = <T,>(payroll: { token: T } | null, chosen: T): T => (payroll ? payroll.token : chosen);
+
+/**
+ * Labels that tell payrolls apart (the header picker, My pay): the same name
+ * twice reads "Name", "Name (2)". Names are never wallet addresses.
+ */
+export function distinctNames(names: string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((n) => {
+    const k = (seen.get(n) ?? 0) + 1;
+    seen.set(n, k);
+    return k === 1 ? n : `${n} (${k})`;
+  });
+}
+
+/** What the header picker shows for each payroll: its team name, or the stranger label. */
+export const pickerLabels = (list: { name: string; mine: boolean }[]): string[] => distinctNames(list.map((p) => (p.mine ? p.name : NOT_MINE_LABEL)));

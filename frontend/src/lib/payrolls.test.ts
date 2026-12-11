@@ -1,7 +1,7 @@
 import { deserializeAddress } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { actionToken, approverAddress, approverShown, defaultPayrollId, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
+import { actionToken, approverAddress, approverShown, defaultPayrollId, distinctNames, fundBlocked, keyOf, NOT_MINE_LABEL, orderPayrolls, pickerLabels } from "./payrolls";
 
 const ME = "ab".repeat(28);
 const STRANGER = "cd".repeat(28);
@@ -97,5 +97,21 @@ describe("actionToken: amounts are read in the open payroll's token", () => {
   });
   it("falls back to the chooser when no payroll is open", () => {
     expect(actionToken(null, usd)).toBe(usd);
+  });
+});
+
+describe("telling payrolls apart (header picker, My pay)", () => {
+  it("names each by its team; the same name twice gets a number", () => {
+    expect(distinctNames(["Northwind Studio", "Lakeside Café", "Northwind Studio"])).toEqual(["Northwind Studio", "Lakeside Café", "Northwind Studio (2)"]);
+  });
+
+  it("someone else's payroll keeps its warning label in the picker, never an address", () => {
+    const labels = pickerLabels([
+      { name: "Northwind Studio", mine: true },
+      { name: NOT_MINE_LABEL, mine: false },
+      { name: NOT_MINE_LABEL, mine: false },
+    ]);
+    expect(labels).toEqual(["Northwind Studio", NOT_MINE_LABEL, `${NOT_MINE_LABEL} (2)`]);
+    expect(labels.some((l) => l.includes("addr"))).toBe(false);
   });
 });
