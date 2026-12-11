@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { classify } from "./activity";
 import { memberPaydays, rrule, topUpReminders } from "./ics";
-import { periodRange, toCsv, toJson, yearToDate, type Activity } from "./records";
+import { exportName, periodRange, toCsv, toJson, utcOffset, yearToDate, type Activity } from "./records";
 import type { Token } from "./tokens";
 
 const DAY = 86_400_000;
@@ -19,8 +19,10 @@ describe("records: CSV and JSON exports", () => {
   it("CSV has a header and one plain row per record, with the receipt link", () => {
     const csv = toCsv([act({})]);
     const [head, row] = csv.trim().split("\r\n");
-    expect(head).toBe("date,type,what,payroll,member,memberWallet,amount,fee,currency,transaction,receipt");
-    expect(row).toBe(`2026-12-10,Pay collected,Collected pay,Northwind Studio,Alex Rivera,addr_test1alex,100.00,0.50,USD,${"ab".repeat(32)},https://preprod.cardanoscan.io/transaction/${"ab".repeat(32)}`);
+    expect(head).toBe("date,time,utcOffset,type,what,payroll,member,memberWallet,amount,fee,currency,transaction,receipt");
+    const d = new Date(NOW);
+    const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")},${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")},${utcOffset(NOW)}`;
+    expect(row).toBe(`${local},Pay collected,Collected pay,Northwind Studio,Alex Rivera,addr_test1alex,100.00,0.50,USD,${"ab".repeat(32)},https://preprod.cardanoscan.io/transaction/${"ab".repeat(32)}`);
   });
   it("quotes commas and quotes, and a typed name can't start a formula", () => {
     const row = toCsv([act({ memberName: '=HYPERLINK("x")', payrollName: "North, Inc" })]).trim().split("\r\n")[1];
@@ -29,7 +31,8 @@ describe("records: CSV and JSON exports", () => {
   });
   it("JSON carries the same records", () => {
     const j = JSON.parse(toJson([act({})]));
-    expect(j.records[0]).toMatchObject({ date: "2026-12-10", amount: "100.00", fee: "0.50", member: "Alex Rivera" });
+    expect(j.records[0]).toMatchObject({ amount: "100.00", fee: "0.50", member: "Alex Rivera", utcOffset: utcOffset(NOW) });
+    expect(j.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
   it("year to date: collected pay this year per member, largest first", () => {
     const ytd = yearToDate([
@@ -93,5 +96,35 @@ describe("periods for month end and year end", () => {
     expect(periodRange("this-month", now)).toEqual([new Date(2026, 0, 1).getTime(), new Date(2026, 1, 1).getTime()]);
     expect(periodRange("this-year", now)).toEqual([new Date(2026, 0, 1).getTime(), new Date(2027, 0, 1).getTime()]);
     expect(periodRange("all", now)).toEqual([-Infinity, Infinity]);
+  });
+});
+
+// Outside review M2: a collect at 8 PM on Nov 30 (local) showed under November
+// but its CSV date said Dec 1 (UTC), and a Dec 31 evening export was named for
+// the next year. Dates and names are now local, with the offset in the file.
+describe("exports use the viewer's local time, like the filters (review M2)", () => {
+  it("8 PM on Nov 30 is dated Nov 30 in the CSV and JSON, with its offset", () => {
+    const t = new Date(2026, 10, 30, 20, 0).getTime();
+    const [, row] = toCsv([act({ time: t })]).trim().split("\r\n");
+    expect(row.startsWith(`2026-11-30,20:00,${utcOffset(t)},`)).toBe(true);
+    expect(JSON.parse(toJson([act({ time: t })])).records[0].date).toBe("2026-11-30");
+    // It's in November's filter too.
+    const [from, to] = periodRange("last-month", new Date(2026, 11, 5));
+    expect(t >= from && t < to).toBe(true);
+  });
+  it("the offset reads like -08:00 / +05:30 and matches the moment", () => {
+    for (const t of [new Date(2026, 0, 15).getTime(), new Date(2026, 6, 15).getTime()]) {
+      expect(utcOffset(t)).toMatch(/^[+-]\d\d:\d\d$/);
+      const [h, m] = utcOffset(t).slice(1).split(":").map(Number);
+      expect((utcOffset(t)[0] === "-" ? -1 : 1) * (h * 60 + m)).toBe(-new Date(t).getTimezoneOffset());
+    }
+  });
+  it("file names name the period in local time: a Dec 31 evening export of this year is 2026", () => {
+    const eve = new Date(2026, 11, 31, 17, 0);
+    expect(exportName("this-year", eve)).toBe("payday-history-2026");
+    expect(exportName("last-year", eve)).toBe("payday-history-2025");
+    expect(exportName("this-month", eve)).toBe("payday-history-2026-12");
+    expect(exportName("last-month", new Date(2026, 0, 2, 23, 30))).toBe("payday-history-2025-12");
+    expect(exportName("all", eve)).toBe("payday-history-2026-12-31");
   });
 });

@@ -27,6 +27,8 @@ import {
   some,
   stringToHex,
 } from "@meshsdk/core";
+
+import { feeAddressProblem } from "./feeAddress.js";
 import type { NativeScript, PlutusData } from "@meshsdk/core";
 import { blake2b } from "@noble/hashes/blake2b";
 
@@ -89,8 +91,12 @@ export function paymentKeyHash(bech32: string): string {
 export type FeeConfig = { feeBps: number; feeAddress: string };
 
 /** `FeeConfig { fee_bps, fee_address }`. */
-export const feeConfigData = (fee: FeeConfig) =>
-  conStr0([integer(fee.feeBps), addressData(fee.feeAddress)]);
+export function feeConfigData(fee: FeeConfig) {
+  // A fee address no output can reach would stop every claim that owes a fee (feeAddress.ts).
+  const problem = feeAddressProblem(fee.feeAddress, fee.feeAddress.startsWith("addr_test") ? "testnet" : "mainnet");
+  if (problem) throw new Error(problem);
+  return conStr0([integer(fee.feeBps), addressData(fee.feeAddress)]);
+}
 
 /** Library `SettingsDatum { current, next: None, next_apply: None }` at launch. */
 export const settingsDatum = (fee: FeeConfig) => conStr0([feeConfigData(fee), none(), none()]);

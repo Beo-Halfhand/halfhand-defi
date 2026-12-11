@@ -13,6 +13,8 @@ import {
   type Data,
 } from "@meshsdk/core";
 
+import { feeAddressProblem } from "./feeAddress.js";
+
 // ---------- plain TypeScript shapes ----------
 
 export type PayUnit = { policy: string; name: string }; // ADA = { "", "" }
@@ -81,7 +83,12 @@ export const payUnitData = (u: PayUnit): Data => mConStr0([u.policy, u.name]);
 export const potDatumData = (d: PotDatum): Data =>
   mConStr0([teamData(d.team), payUnitData(d.unit), d.payees.map(payeeData)]);
 
-export const feeConfigData = (f: FeeConfig): Data => mConStr0([f.feeBps, addressData(f.feeAddress)]);
+/** `FeeConfig { fee_bps, fee_address }`; refuses a fee address no output could be paid to (feeAddress.ts). */
+export function feeConfigData(f: FeeConfig): Data {
+  const problem = feeAddressProblem(f.feeAddress, f.feeAddress.startsWith("addr_test") ? "testnet" : "mainnet");
+  if (problem) throw new Error(problem);
+  return mConStr0([f.feeBps, addressData(f.feeAddress)]);
+}
 
 /** ContractsLibrary `SettingsDatum { current, next, next_apply }`. */
 export const settingsDatumData = (f: FeeConfig): Data => mConStr0([feeConfigData(f), none(), none()]);

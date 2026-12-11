@@ -40,6 +40,7 @@ CLAUDE.md
 .claude/
 AGENTS.md
 notes/
+prompts/
 
 # local devnet + build output
 devnet/logs/

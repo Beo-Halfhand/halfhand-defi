@@ -235,6 +235,9 @@ Off-chain notes:
    need `owed = 0`, and no team action edits `claimed`, `amount`, `start` or
    `period` of an existing payee. A payee added later can't claim what earlier
    payees are owed (seniority), so adding a payee can't drain earned pay.
+   This is about the number owed. Whether it can be collected when the pot
+   is short depends on list order: a payee listed earlier, earning later,
+   is paid first (SECURITY.md, known limits).
 2. **No one is paid more than earned.** Total claimed by a payee never exceeds
    `earned` at the claim's lower bound, which is never later than real time.
 3. **Every claim pays the fee.** No claim validates without paying the fee
@@ -249,7 +252,11 @@ Off-chain notes:
    key), the team can push their pay to their address, so the pot can still
    be settled and closed.
 7. **Fees can't trap funds.** The fee settings can't be closed, can't exceed
-   5%, and can't change with less than a day's notice.
+   5%, and can't change with less than a day's notice. Not yet held by the
+   contract: `fee_settings_valid` doesn't check that `fee_address` is an
+   address an output can reach. The off-chain encoders refuse one
+   (`feeAddress.ts` in deploy and off-chain); the contract check comes after
+   the hackathon (SECURITY.md, known limits).
 
 Known limits, accepted for this version, are listed in
 [`../SECURITY.md`](../SECURITY.md).

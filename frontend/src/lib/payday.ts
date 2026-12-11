@@ -76,6 +76,12 @@ export type MyPay = {
   nextPayday: number | null;
   /** The payroll can't cover all of it yet: the team needs to add funds. */
   waitingForFunds: boolean;
+  /**
+   * People listed before you on this payroll who can still collect (not
+   * stopped, or stopped and still owed). If its balance runs short, the
+   * contract pays them first.
+   */
+  aheadOfYou: number;
   /** Their schedule, for "Add paydays to my calendar". */
   amount: bigint;
   periodMs: number;
@@ -184,7 +190,7 @@ function toPayroll(p: Pot, mine: boolean): Payroll {
 /** Team actions need this many approvers; the app signs with the connected wallet only. */
 function oneApproverOnly(needed: number) {
   if (needed > 1)
-    throw new Error(`This payroll needs ${needed} approvers to sign. The app supports one approver for now: set approvals to 1.`);
+    throw new Error(`This payroll needs ${needed} approvers to sign. The app signs with one wallet; use the off-chain library's sign({ signers }) for this payroll.`);
 }
 
 // ---- example data (demo mode only; never mixed with real data) ----
@@ -238,8 +244,8 @@ const EXAMPLE_PAYROLL_2: Payroll = {
   ],
 };
 const EXAMPLE_PAY: MyPay[] = [
-  { payrollId: "demo", index: 0, token: EX, payrollName: DEMO_TEAM, earned: $(3600), paid: $(2400), ready: $(1200), fee: $(6), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 23 * DAY + 28 * DAY, waitingForFunds: false, amount: $(1200), periodMs: 7 * DAY },
-  { payrollId: "demo-2", index: 3, token: EX, payrollName: DEMO_TEAM_2, earned: $(400), paid: 0n, ready: $(400), fee: $(2), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 15 * DAY + 28 * DAY, waitingForFunds: false, amount: $(400), periodMs: 14 * DAY },
+  { payrollId: "demo", index: 0, token: EX, payrollName: DEMO_TEAM, earned: $(3600), paid: $(2400), ready: $(1200), fee: $(6), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 23 * DAY + 28 * DAY, waitingForFunds: false, aheadOfYou: 0, amount: $(1200), periodMs: 7 * DAY },
+  { payrollId: "demo-2", index: 3, token: EX, payrollName: DEMO_TEAM_2, earned: $(400), paid: 0n, ready: $(400), fee: $(2), feeBps: 50, feeAda: 1_180_000n, nextPayday: NOW - 15 * DAY + 28 * DAY, waitingForFunds: false, aheadOfYou: 3, amount: $(400), periodMs: 14 * DAY },
 ];
 /** In demo mode, `?team=1` shows one payroll only (the one-team screenshots), on My pay too. */
 const demoPayrolls = () => (new URLSearchParams(location.search).get("team") === "1" ? [EXAMPLE_PAYROLL] : [EXAMPLE_PAYROLL, EXAMPLE_PAYROLL_2]);
@@ -341,6 +347,7 @@ export const payday = {
           feeAda: q.feeAda,
           nextPayday: nextPaydayOf(p.start, p.period, Date.now(), p.end ?? undefined),
           waitingForFunds: q.short,
+          aheadOfYou: pot.datum.payees.slice(0, index).filter((x) => x.end === null || owed(x, Date.now()) > 0n).length,
           amount: p.amount,
           periodMs: p.period,
           end: p.end ?? undefined,
@@ -376,25 +383,32 @@ export const payday = {
 
   /**
    * Payment history from public chain data: funding, pay collected and changes,
-   * newest first. Your payrolls when signed in with one; else every payroll
-   * (public receipts anyone can check).
+   * newest first, every transaction of every payroll (paged). An approver sees
+   * every payroll they approve for; a team member who approves none sees only
+   * their own pay; signed out, nothing (other teams' payments are public on
+   * chain, but not this screen's business). `complete` is false only if a
+   * payroll passed the reader's safety stop (5,000 transactions).
    */
-  /**
-   * Payment history. An approver sees every payroll they approve for; a team
-   * member who approves none sees only their own pay; signed out, nothing
-   * (other teams' payments are public on chain, but not this screen's business).
-   */
-  history: async (w: BrowserWallet | null): Promise<{ items: Activity[]; scope: "team" | "mine" | "none" }> => {
-    if (demoMode) return { items: EXAMPLE_HISTORY, scope: "team" };
-    if (!record || !w) return { items: [], scope: "none" };
-    const read = (list: { id: string; name: string; token: Token }[]) =>
-      Promise.all(list.slice(0, 10).map((p) => payrollActivity((path) => chainGet(path), p, nameFor))).then((x) => x.flat().sort((a, b) => b.time - a.time));
+  history: async (w: BrowserWallet | null): Promise<{ items: Activity[]; scope: "team" | "mine" | "none"; complete: boolean }> => {
+    if (demoMode) return { items: EXAMPLE_HISTORY, scope: "team", complete: true };
+    if (!record || !w) return { items: [], scope: "none", complete: true };
+    const read = async (list: { id: string; name: string; token: Token }[]) => {
+      // One payroll at a time; each reads its own transactions a few at once.
+      const all: Activity[] = [];
+      let complete = true;
+      for (const p of list) {
+        const r = await payrollActivity((path) => chainGet(path), p, nameFor);
+        all.push(...r.items);
+        complete &&= r.complete;
+      }
+      return { items: all.sort((a, b) => b.time - a.time), complete };
+    };
     const team = await payday.myPayrolls(w);
-    if (team.length > 0) return { items: await read(team), scope: "team" };
+    if (team.length > 0) return { ...(await read(team)), scope: "team" };
     const me = await myKeyHash(w);
     const paid = await contractFor(w).potsForPayee(await w.getChangeAddress());
     const list = [...new Map(paid.map(({ pot }) => [pot.id, { ...toPayroll(pot, false), name: potNames()[pot.id] ?? "Your team's payroll" }])).values()];
-    const mine = (await read(list)).filter((a) => a.member !== null && keyHashOf(a.member) === me);
-    return { items: mine, scope: "mine" };
+    const r = await read(list);
+    return { items: r.items.filter((a) => a.member !== null && keyHashOf(a.member) === me), scope: "mine", complete: r.complete };
   },
 };

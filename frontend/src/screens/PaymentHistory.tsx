@@ -8,7 +8,7 @@ import { plainError } from "../lib/errors";
 import { download } from "../lib/ics";
 import { payday } from "../lib/payday";
 import { publicWallet } from "../lib/people";
-import { KIND_LABEL, PERIODS, periodRange, toCsv, toJson, yearToDate, type Activity, type ActivityKind, type Period } from "../lib/records";
+import { exportName, KIND_LABEL, PERIODS, periodRange, toCsv, toJson, yearToDate, type Activity, type ActivityKind, type Period } from "../lib/records";
 import { useSync } from "../lib/sync";
 import { money } from "../lib/tokens";
 import { Chip, Notice, VerifyLink, type ChipTone } from "../ui";
@@ -19,6 +19,7 @@ const date = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "sh
 export default function History({ conn }: { conn: Connected | null }) {
   const [items, setItems] = useState<Activity[] | null>(null);
   const [scope, setScope] = useState<"team" | "mine" | "none">("team");
+  const [complete, setComplete] = useState(true);
   const [period, setPeriod] = useState<Period>("all");
   const [err, setErr] = useState<string | null>(null);
   const [member, setMember] = useState("all");
@@ -32,6 +33,7 @@ export default function History({ conn }: { conn: Connected | null }) {
       .then((h) => {
         setItems(h.items);
         setScope(h.scope);
+        setComplete(h.complete);
       })
       .catch((e) => {
         setErr(plainError(e));
@@ -49,22 +51,23 @@ export default function History({ conn }: { conn: Connected | null }) {
   const [from, to] = periodRange(period, new Date());
   const shown = (items ?? []).filter((a) => (member === "all" || a.member === member) && (kind === "all" || a.kind === kind) && a.time >= from && a.time < to);
   const ytd = yearToDate(items ?? []);
-  const stamp = `${new Date().toISOString().slice(0, 10)}${period === "all" ? "" : `-${period}`}`;
+  // Local time, naming the period (payday-history-2026-11.csv), like the filters.
+  const name = exportName(period, new Date());
 
   return (
     <section className="card">
       <div className="card-head">
         <h2>Payment history</h2>
         <div className="head-actions">
-          <button className="btn btn-small" disabled={!items?.length} onClick={() => download(`payday-history-${stamp}.csv`, toCsv(shown), "text/csv")}>Export CSV</button>
-          <button className="btn btn-small" disabled={!items?.length} onClick={() => download(`payday-history-${stamp}.json`, toJson(shown), "application/json")}>Export JSON</button>
+          <button className="btn btn-small" disabled={!shown.length} onClick={() => download(`${name}.csv`, toCsv(shown), "text/csv")}>Export CSV</button>
+          <button className="btn btn-small" disabled={!shown.length} onClick={() => download(`${name}.json`, toJson(shown), "application/json")}>Export JSON</button>
           <button className="btn btn-small btn-ghost" onClick={load}>Refresh</button>
         </div>
       </div>
       <p className="muted small">
         {scope === "mine"
           ? "Your own pay: every payment you collected, with its public receipt."
-          : "Every payment is public on chain, with its own receipt anyone can check. Exports hold what the filters show."}
+          : "Every payment is public on chain, with its own receipt anyone can check. Exports hold what the filters show, dated in your local time."}
       </p>
 
       {ytd.length > 0 && (
@@ -106,6 +109,9 @@ export default function History({ conn }: { conn: Connected | null }) {
       )}
 
       {err && <Notice tone="error">{err}</Notice>}
+      {items && !complete && (
+        <Notice tone="warn">A payroll here has more than 5,000 payments: this list and its exports hold only the newest 5,000. Older ones are on chain.</Notice>
+      )}
       {items === null && <p className="muted">Loading…</p>}
       {items?.length === 0 && !err && scope === "none" && (
         <div className="empty">

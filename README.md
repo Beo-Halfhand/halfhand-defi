@@ -26,12 +26,19 @@ Beo Halfhand (solo).
 3. Alice opens the app and collects what she has earned so far. The contract
    works out the amount: whole pay periods since her start date, times her
    pay, minus what she has already taken. She can't take more.
-4. If the team stops Alice's pay, it stops from that moment on. What she
-   earned before stays hers, and nobody can backdate the stop.
-5. The team can take spare money back out, but never money already owed to
-   people. If a pot runs short, people are paid in the order they were added.
+4. If the team stops Alice's pay, it stops from that moment on. She keeps
+   the completed pay periods before it (a period that isn't finished isn't
+   paid), and nobody can backdate the stop.
+5. Approvers can't withdraw pay a member has already earned: every withdrawal
+   has to leave all earned, uncollected pay in the payroll (plus room for
+   PayDay's highest possible fee), and stopping someone's pay never cancels
+   pay periods they've already completed. If a pot runs short, people are
+   paid in the order they were added; My pay shows each member how many
+   people are paid ahead of them.
 6. Each payout pays Payday a small fee, set to 0.5%. The contract won't let a
-   payout through without it.
+   payout through without it. PayDay's fee comes out of the payroll on top of
+   the pay, so a member always receives the full amount they collect, and the
+   contract caps the fee at 5%.
 
 **Big teams:** up to 30 people per payroll, each on their own pay and
 schedule. One lead can run several payrolls (one per group or department),
@@ -45,6 +52,20 @@ token registry data show it in raw units: 1,000,000,000 is $1,000.
 The full rules are in [`spec/payday.md`](spec/payday.md). What each check
 protects against, and the test that proves it, is in
 [`SECURITY.md`](SECURITY.md).
+
+## Kickoff requirements: where they live
+
+| Requirement | Where it is |
+|---|---|
+| New public repo; first commit is cardano-init's output | Commit `8bb8fe2` "chore: scaffold project with cardano-init" (Aiken, MeshJS, Yaci DevKit), untouched |
+| Uses ContractsLibrary | `on-chain/aiken.toml:19-20` (`input-output-hk/contracts-library-aiken` v0.2.0). Settings: `on-chain/validators/payday_settings.ak:14` (`settings/reference`), used at `:38` (`reference_spend`) and `:53` (`reference_mint`). Authorization: `on-chain/validators/payday.ak:21`, used at `:117` (`is_authorized`). Fee read: `payday.ak:22` (`settings/utils`), used at `:329` (`get_settings_datum`). Team approvals: `on-chain/lib/payroll/rules.ak:11-12` (`smart_wallet` checks and `WalletConfig`), used at `:136` (`members_signed`). See [Prior work](#prior-work) |
+| Our own validators | `on-chain/validators/payday.ak` (the payroll pot and its NFT policy), `on-chain/validators/payday_settings.ak` (fee settings); rules in `on-chain/lib/payroll/` |
+| Tests for our validators | `on-chain/validators/payday.test.ak` (138 tests, attack by attack in [`SECURITY.md`](SECURITY.md)) and `on-chain/lib/payroll/rules.ak` (10 more) |
+| `just build` and `just test` pass, devnet end to end included | Root `Justfile`. On the devnet: `off-chain/src/payday/payday.devnet.test.ts`, `deploy/test/devnet.e2e.test.ts`, and the app driven in headless Chromium (`frontend/e2e/bot-walkthrough.e2e.ts`, `bot-chaos.e2e.ts`), run by `devnet/scripts/devnet-test.sh` |
+| Validators on preprod; script addresses and policy IDs in the README | [Preprod addresses](#preprod-addresses) below; the same facts in `deployments/preprod.json` |
+| README lists the team and an overview | [Team](#team) and [How it works](#how-it-works) above |
+| Frontend on preprod with one command | `just frontend` (http://localhost:5173). No provider key yet? `http://localhost:5173/?demo` shows every screen with made-up example data and sends nothing |
+| `.env.example` that takes a preprod provider key | `.env.example`; a free preprod key from [Demeter](https://demeter.run) (`DEMETER_API_KEY`) or [Blockfrost](https://blockfrost.io) (`BLOCKFROST_PROJECT_ID`), see [Settings (.env)](#settings-env) |
 
 ## How it makes money
 
@@ -70,7 +91,8 @@ payment by hand.
 ## Run it
 
 You need [just](https://just.systems), [Aiken](https://aiken-lang.org)
-v1.1.x, Node.js 20 or later, and, for the devnet tests,
+v1.1.24 (the version `on-chain/aiken.toml` pins; another compiler can build
+different script hashes from the ones on preprod), Node.js 20 or later, and, for the devnet tests,
 [Yaci DevKit](https://devkit.yaci.xyz) (`npm install -g @bloxbean/yaci-devkit`).
 
 ```bash
@@ -78,6 +100,11 @@ just build      # compile the contracts (writes blueprint/plutus.json), then the
 just test       # contract, off-chain, deploy and app tests, then the full flow on a local devnet
 just frontend   # the web app on http://localhost:5173 (preprod; needs a provider key in .env)
 ```
+
+No provider key yet? Run `just frontend` anyway and open
+`http://localhost:5173/?demo`: every screen with made-up example data,
+nothing sent. For the real app on preprod, put a free preprod key from
+Demeter or Blockfrost in `.env` (see [Settings](#settings-env)).
 
 `just test` runs the whole flow on a throwaway Yaci devnet: deploy the fee
 settings, open a pot, top it up, pay someone with the fee taken, refuse a
@@ -115,7 +142,7 @@ reads the same file.
 | `MNEMONIC` | Off-chain only, optional: a seed phrase to sign with instead of `PAYDAY_DEPLOY_SKEY`. Leave it blank to use the key file. |
 | `PAYDAY_DEPLOY_ADDRESS` | Deploy only, optional: the deployer's address, if its funds sit at an address with a stake part. Also lets the dry run price the real transaction without the key. |
 | `PAYDAY_FEE_BPS` | Deploy only, optional: the starting fee in basis points (default 50, which is 0.5%; at most 500). |
-| `PAYDAY_FEE_ADDRESS` | Deploy only, optional: where fees go (default: the deployer's address). |
+| `PAYDAY_FEE_ADDRESS` | Deploy only, optional: where fees go (default: the deployer's address). A base or enterprise `addr_test1…` address; anything a payment can't reach (a pointer or reward address, a wrong-length key hash) is refused before anything is built. |
 | `PAYDAY_FEE_DELAY_MS` | Deploy only, optional: notice before a fee change applies (default and minimum: one day). |
 
 Built and tested on Demeter (preferred); any Blockfrost-compatible key works.

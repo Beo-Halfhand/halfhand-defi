@@ -7,6 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { MeshWallet, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 
 import type { Target } from "./chain.js";
+import { feeAddressProblem } from "./feeAddress.js";
 import { MAX_FEE_BPS, MIN_FEE_DELAY_MS, paymentKeyHash } from "./payday.js";
 
 /** Longest notice a fee change can be given. It is a permanent script parameter. */
@@ -57,6 +58,9 @@ export function feeSettings(deployerAddress: string, env: Env = process.env) {
   if (!feeAddress.startsWith("addr_test1")) {
     throw new Error("The fee address must be a testnet address (addr_test1…).");
   }
+  // Refused before anything is built: an address no output can reach would stop every claim that owes a fee.
+  const problem = feeAddressProblem(feeAddress, "testnet");
+  if (problem) throw new Error(`PAYDAY_FEE_ADDRESS: ${problem}`);
   return { fee: { feeBps: bps, feeAddress }, applyDelayMs: delay };
 }
 

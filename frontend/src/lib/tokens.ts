@@ -57,3 +57,16 @@ export function parseMoney(text: string, token: Token): bigint | null {
   const v = BigInt(w) * 10n ** BigInt(token.decimals) + BigInt(f.padEnd(token.decimals, "0"));
   return v > 0n ? v : null;
 }
+
+/**
+ * Like money(), but a part-cent rounds up (away from zero): for amounts
+ * someone must add, so adding exactly the shown amount is always enough.
+ */
+export function moneyUp(amount: bigint, token: Token): string {
+  if (!token.dollars || token.decimals <= 2) return money(amount, token);
+  const step = 10n ** BigInt(token.decimals - 2);
+  const neg = amount < 0n;
+  const a = neg ? -amount : amount;
+  const r = ((a + step - 1n) / step) * step;
+  return money(neg ? -r : r, token);
+}

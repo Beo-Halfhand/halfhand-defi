@@ -115,6 +115,11 @@ function PayCard({ pay, many, conn, lovelace, loading }: { pay: MyPay; many: boo
         <Tile testId="tile-paid-me" label="Already paid to you" value={money(pay.paid, pay.token)} />
         <Tile testId="tile-next-me" label="Next payday" value={pay.nextPayday ? dayLabel(pay.nextPayday) : "None"} sub={pay.nextPayday ? `${money(pay.amount, pay.token)} more` : "Pay stopped"} />
       </div>
+      <p className="muted small" data-testid="ahead" style={{ margin: "8px 0 0" }}>
+        {pay.aheadOfYou === 0
+          ? "No one is paid ahead of you on this payroll."
+          : `${pay.aheadOfYou} ${pay.aheadOfYou === 1 ? "person is" : "people are"} paid ahead of you on this payroll: if its balance runs short, they collect first.`}
+      </p>
       {pay.waitingForFunds && (
         <Notice tone="warn">Part of your pay is waiting for your team to add funds. You can collect what's ready now, and the rest once they do.</Notice>
       )}

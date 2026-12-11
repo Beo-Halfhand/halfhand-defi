@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { claimable, type Payee } from "payday-off-chain";
+import { claimable, owed as chainOwed, protocolFee, type Payee } from "payday-off-chain";
 
-import { checklist, coversDays, needToCollect, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
+import { checklist, coversDays, needAt, needToCollect, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
 
 const DAY = 86_400_000;
 const $ = (d: number) => BigInt(d) * 1_000_000n;
@@ -26,12 +26,13 @@ describe("plan.paydaysOf", () => {
 });
 
 describe("plan.upcoming: the next paydays, pay + 0.5% fee, balance after each", () => {
-  it("reserves what's owed now first, then each payday in order", () => {
-    // Owed now: $1,000 + $5 fee. Then Alex $1,005 (day 5), Sam $2,010 (day 6), Alex (12), Alex (19).
+  it("keeps what's owed by each payday, with Alex's pay held at 5% for Sam (listed after him)", () => {
+    // Day 5: Alex owed $2,000 (+0.5%) = 2,010 held. Day 6: Sam's $2,000 (+0.5%) on top of Alex's $2,000 at 5% = 4,110.
+    // Day 12: Sam 2,010 + Alex 3,000 at 5% = 5,160. Day 19: Sam 2,010 + Alex 4,000 at 5% = 6,210.
     const u = upcoming([alex, sam], $(5000), 50, NOW);
     expect(u.map((x) => (x.date - NOW) / DAY)).toEqual([5, 6, 12, 19]);
     expect(u.map((x) => x.due)).toEqual([$(1005), $(2010), $(1005), $(1005)]);
-    expect(u.map((x) => x.balanceAfter)).toEqual([$(2990), $(980), -$(25), -$(1030)]);
+    expect(u.map((x) => x.balanceAfter)).toEqual([$(2990), $(890), -$(160), -$(1210)]);
     expect(u.map((x) => x.covered)).toEqual([true, true, false, false]);
   });
   it("people paid the same day share one row", () => {
@@ -55,7 +56,7 @@ describe("plan.todos", () => {
     expect(todos([alex], $(500), 50, NOW, fmt)[0]).toEqual({ id: "fundOwed", text: "Add funds: $505 more so everyone can collect what's ready" });
   });
   it("names the shortfall and the date it runs out", () => {
-    expect(todos([alex, sam], $(5000), 50, NOW, fmt)[0].text).toMatch(/^Add funds: short \$25 by Dec 2[23]$/);
+    expect(todos([alex, sam], $(5000), 50, NOW, fmt)[0].text).toMatch(/^Add funds: short \$160 by Dec 2[23]$/);
   });
   it("no team members yet: add one (and fund an empty balance)", () => {
     expect(todos([], 0n, 50, NOW, fmt).map((t) => t.id)).toEqual(["fund", "add"]);
@@ -128,6 +129,100 @@ describe("what the balance must hold so everyone can collect (the contract's sen
       const n = needToCollect(plan, i, 50);
       expect(canCollect(i, n)).toBe(true);
       expect(canCollect(i, n - 1n)).toBe(false);
+    }
+  });
+});
+
+// Outside review H1 (12-11): "Through the next payday" said $2,010 and the strip
+// said Covered, but one minute after that payday the contract needed $2,055
+// for Sam (listed second): his $1,005 plus Alex's $1,000 held at 5%. This is
+// B1 again, one payday later. Every forward number now uses needAt.
+describe("forward numbers hold what the contract holds after a payday (review H1)", () => {
+  const T = 1_800_000_000_000;
+  const W = 7 * DAY;
+  const $ = (n: number) => BigInt(Math.round(n * 100)) * 10_000n;
+  // Alex (listed first) and Sam: $1,000 weekly each, nothing owed, next payday in 2 days.
+  const chain: Payee[] = [
+    { address: "alex", amount: $(1000), period: W, start: T - 5 * DAY, claimed: 0n, end: null },
+    { address: "sam", amount: $(1000), period: W, start: T - 5 * DAY, claimed: 0n, end: null },
+  ];
+  const plan: PlanPerson[] = chain.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, owed: chainOwed(p, T) }));
+  const payday = T + 2 * DAY;
+  const samCan = (balance: bigint, at = payday + 60_000) => !claimable(chain, 1, balance, 50, at, at + 120_000).short;
+
+  it("'Through the next payday' is $2,055, and with exactly that Sam collects in full one minute after payday", () => {
+    const next = fundingPicks(plan, 0n, 50, T).find((p) => p.id === "next")!;
+    expect(next.amount).toBe($(2055));
+    expect(samCan(next.amount)).toBe(true);
+    expect(samCan(next.amount - 1n)).toBe(false);
+  });
+  it("the strip says Short, not Covered, with the old $2,010", () => {
+    const u = upcoming(plan, $(2010), 50, T, 1)[0];
+    expect(samCan($(2010))).toBe(false);
+    expect(u.covered).toBe(false);
+    expect(-u.balanceAfter).toBe($(45));
+  });
+  it("covered at $2,055 (and the 30-day tile and pick agree with the contract)", () => {
+    expect(upcoming(plan, $(2055), 50, T, 1)[0].covered).toBe(true);
+    const month = fundingPicks(plan, 0n, 50, T).find((p) => p.id === "month")!.amount;
+    expect(coversDays(plan, month, 50, T)).toBe(true);
+    expect(coversDays(plan, month - 1n, 50, T)).toBe(false);
+    // Last payday in the window is day 30 (2, 9, 16, 23, 30): Sam collecting first there needs Alex's 5 weeks at 5%.
+    expect(month).toBe($(5000) + protocolFee($(5000), 50) + $(5000) + protocolFee($(5000), 500));
+  });
+  it("an earlier person's payday inside the claim's 2-minute upper bound is held too (review L2)", () => {
+    // Alex is paid 1 minute after Sam: the contract counts Alex's new week when Sam collects at Sam's payday.
+    const late: Payee[] = [{ ...chain[0], start: chain[0].start + 60_000 }, chain[1]];
+    const p2 = late.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, owed: chainOwed(p, T) }));
+    const need = needAt(p2, 50, T, payday);
+    expect(claimable(late, 1, need, 50, payday, payday + 120_000).short).toBe(false);
+    expect(claimable(late, 1, need - 1n, 50, payday, payday + 120_000).short).toBe(true);
+  });
+});
+
+// Random teams against the contract mirror: whenever the plan says the balance
+// covers a moment t, every claim up to t, by anyone, in any order, at any time,
+// is paid in full. Run with many seeds; a failure prints the seed.
+describe("needAt against the contract's claimable(), random teams and collect orders", () => {
+  const T = 1_800_000_000_000;
+  const PERIODS = [7 * DAY, 14 * DAY, 30 * DAY];
+  const rng = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31);
+  const team = (r: () => number): Payee[] =>
+    Array.from({ length: 2 + Math.floor(r() * 6) }, (_, i) => {
+      const period = PERIODS[Math.floor(r() * 3)];
+      const start = T - Math.floor(r() * 50 * DAY) + Math.floor(r() * 12 * DAY);
+      const amount = BigInt(50_000 + Math.floor(r() * 3_000_000_000));
+      const done = start < T ? Math.floor((T - start) / period) : 0;
+      const claimed = BigInt(Math.floor(r() * (done + 1))) * amount;
+      const end = r() < 0.15 ? T + Math.floor(r() * 20 * DAY) : null;
+      return { address: `p${i}`, amount, period, start, claimed, end };
+    });
+  const toPlan = (c: Payee[]): PlanPerson[] => c.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, end: p.end ?? undefined, owed: chainOwed(p, T) }));
+
+  it("200 teams: at the plan's own amounts nobody is ever short", () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const r = rng(seed);
+      const chain = team(r);
+      const plan = toPlan(chain);
+      const rows = upcoming(plan, 0n, 50, T, 6);
+      const horizons = [T, ...rows.map((x) => x.date), T + 30 * DAY];
+      for (const t of horizons) {
+        // The end of t's day in the plan (people paid the same day): use the latest payday that day.
+        const tEnd = rows.filter((x) => new Date(x.date).toDateString() === new Date(t).toDateString()).length
+          ? Math.max(t, ...plan.flatMap((p) => paydaysOf(p, T, t + DAY)).filter((d) => new Date(d).toDateString() === new Date(t).toDateString()))
+          : t;
+        let balance = needAt(plan, 50, T, tEnd);
+        const live = chain.map((p) => ({ ...p }));
+        // Random collects at random times in [T, tEnd + 20 s], by random people, ending with everyone at tEnd.
+        const times = Array.from({ length: 6 }, () => T + Math.floor(r() * (tEnd - T + 20_000))).sort((a, b) => a - b);
+        const events = [...times.map((c) => ({ c, who: Math.floor(r() * live.length) })), ...live.map((_, who) => ({ c: tEnd, who })).sort(() => r() - 0.5)];
+        for (const { c, who } of events) {
+          const q = claimable(live, who, balance, 50, c, c + 120_000);
+          if (q.short) throw new Error(`seed ${seed}: person ${who} short at T+${(c - T) / DAY}d (horizon T+${(tEnd - T) / DAY}d)`);
+          live[who].claimed += q.amount;
+          balance -= q.amount + q.fee;
+        }
+      }
     }
   });
 });

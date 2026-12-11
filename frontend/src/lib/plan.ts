@@ -79,34 +79,78 @@ export function readyNowNeed(people: PlanPerson[], feeBps: number): bigint {
   return most;
 }
 
-/** The next `count` paydays across the team, each with the balance left after it. */
+/**
+ * How far past a claim's own time the contract counts the hold on people listed
+ * earlier: the transaction's upper bound plus the slack the library allows
+ * (off-chain quote: now + 20 s + 2 min). A payday of theirs inside that window
+ * is already held.
+ */
+export const HOLD_AHEAD_MS = 140_000;
+
+/** Everyone's pay owed at `t` if nobody collects first: what's owed now plus each payday in (now, t]. */
+export function owedAt(people: PlanPerson[], now: number, t: number): PlanPerson[] {
+  return people.map((p) => ({ ...p, owed: p.owed + p.amount * BigInt(paydaysOf(p, now, t).length) }));
+}
+
+/**
+ * needToCollect the way the contract counts it for a claim at `t`: person
+ * `i`'s own pay owed at `t` with its fee, plus the pay of everyone listed before
+ * them, owed at the claim's upper bound, held at the 5% fee cap.
+ */
+export function needToCollectAt(people: PlanPerson[], i: number, feeBps: number, now: number, t: number): bigint {
+  const own = owedAt([people[i]], now, t)[0].owed;
+  let need = withFee(own, feeBps);
+  for (const p of owedAt(people.slice(0, i), now, t + HOLD_AHEAD_MS)) need += p.owed + protocolFee(p.owed, MAX_FEE_BPS);
+  return need;
+}
+
+/**
+ * What the balance must hold at `t` so everyone can collect everything earned
+ * by then, in any order: pay that lands before `t` adds to what is held for the
+ * people listed after them, as the contract counts it. Exact if nobody collects
+ * before `t`; anyone collecting earlier only lowers it by at least what they took.
+ */
+export function needAt(people: PlanPerson[], feeBps: number, now: number, t: number): bigint {
+  let most = 0n;
+  owedAt(people, now, t).forEach((p, i) => {
+    if (p.owed === 0n) return;
+    const n = needToCollectAt(people, i, feeBps, now, t);
+    if (n > most) most = n;
+  });
+  return most;
+}
+
+/**
+ * The next `count` paydays across the team. Each row's balance after is the
+ * balance less everything the contract holds once that payday's pay lands
+ * (needAt), so "covered" means everyone can collect that day, in any order.
+ */
 export function upcoming(people: PlanPerson[], balance: bigint, feeBps: number, now: number, count = 4): UpcomingPayday[] {
-  const days = new Map<string, { date: number; pay: bigint; fee: bigint; people: string[] }>();
+  const days = new Map<string, { date: number; last: number; pay: bigint; fee: bigint; people: string[] }>();
   for (const p of people)
     for (const t of paydaysOf(p, now, now + 400 * DAY)) {
       const k = dayKey(t);
-      const d = days.get(k) ?? { date: t, pay: 0n, fee: 0n, people: [] };
+      const d = days.get(k) ?? { date: t, last: t, pay: 0n, fee: 0n, people: [] };
       d.date = Math.min(d.date, t);
+      d.last = Math.max(d.last, t);
       d.pay += p.amount;
       d.fee += protocolFee(p.amount, feeBps);
       d.people.push(p.name || p.address);
       days.set(k, d);
     }
-  let left = balance - readyNowNeed(people, feeBps);
   return [...days.values()]
     .sort((a, b) => a.date - b.date)
     .slice(0, count)
-    .map((d) => {
-      left -= d.pay + d.fee;
+    .map(({ last, ...d }) => {
+      // Everyone paid that day has been paid by its last payday.
+      const left = balance - needAt(people, feeBps, now, last);
       return { ...d, due: d.pay + d.fee, balanceAfter: left, covered: left >= 0n };
     });
 }
 
-/** Whether the balance covers what's owed now plus every payday in the next `days` days. */
+/** Whether the balance covers what's owed now plus every payday in the next `days` days (needAt the window's end). */
 export function coversDays(people: PlanPerson[], balance: bigint, feeBps: number, now: number, days = 30): boolean {
-  let need = readyNowNeed(people, feeBps);
-  for (const p of people) need += BigInt(paydaysOf(p, now, now + days * DAY).length) * withFee(p.amount, feeBps);
-  return need <= balance;
+  return needAt(people, feeBps, now, now + days * DAY) <= balance;
 }
 
 export type Todo = { id: "fund" | "add" | "fundOwed"; text: string };
@@ -115,7 +159,7 @@ export type Todo = { id: "fund" | "add" | "fundOwed"; text: string };
 export function todos(people: PlanPerson[], balance: bigint, feeBps: number, now: number, fmt: (a: bigint) => string): Todo[] {
   const out: Todo[] = [];
   const active = people.filter((p) => p.end === undefined || p.end > now);
-  const owedNow = readyNowNeed(people, feeBps);
+  const owedNow = needAt(people, feeBps, now, now);
   if (owedNow > balance) out.push({ id: "fundOwed", text: `Add funds: ${fmt(owedNow - balance)} more so everyone can collect what's ready` });
   else {
     const next = upcoming(people, balance, feeBps, now, 4).find((u) => !u.covered);
@@ -141,19 +185,17 @@ export type FundingPick = { id: "now" | "next" | "month"; label: string; amount:
 
 /**
  * "How much is enough?": what to add so the balance covers what's ready now,
- * then the next payday, then the next 30 days (each with PayDay's fee). Only
- * picks that need money, and only when they differ from the one before.
+ * then the next payday, then the next 30 days (each with PayDay's fee and the
+ * contract's hold on pay that lands in between). Only picks that need money,
+ * and only when they differ from the one before.
  */
 export function fundingPicks(people: PlanPerson[], balance: bigint, feeBps: number, now: number): FundingPick[] {
   const short = (need: bigint) => (need > balance ? need - balance : 0n);
-  const nowNeed = readyNowNeed(people, feeBps);
   const next = upcoming(people, balance, feeBps, now, 1)[0];
-  let month = nowNeed;
-  for (const p of people) for (const _ of paydaysOf(p, now, now + 30 * DAY)) month += withFee(p.amount, feeBps);
   const picks: FundingPick[] = [
-    { id: "now", label: "What's ready now", amount: short(nowNeed) },
-    { id: "next", label: "Through the next payday", amount: next ? short(nowNeed + next.due) : 0n },
-    { id: "month", label: "The next 30 days", amount: short(month) },
+    { id: "now", label: "What's ready now", amount: short(needAt(people, feeBps, now, now)) },
+    { id: "next", label: "Through the next payday", amount: next ? short(balance - next.balanceAfter) : 0n },
+    { id: "month", label: "The next 30 days", amount: short(needAt(people, feeBps, now, now + 30 * DAY)) },
   ];
   const out: FundingPick[] = [];
   for (const p of picks) if (p.amount > 0n && !out.some((o) => o.amount === p.amount)) out.push(p);

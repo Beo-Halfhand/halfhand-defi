@@ -59,26 +59,61 @@ type Amount = { unit: string; quantity: string };
 type TxUtxo = { address: string; amount: Amount[]; inline_datum?: string | null };
 const qty = (amounts: Amount[], unit: string) => BigInt(amounts.find((x) => x.unit === unit)?.quantity ?? "0");
 
-/** Every transaction of one payroll, newest first (at most `limit`). */
+/** Rows per page of the provider's list (Blockfrost's largest). */
+export const PAGE_SIZE = 100;
+/** A safety stop: 50 pages is 5,000 transactions of one payroll. Past it the list says it's incomplete. */
+export const MAX_PAGES = 50;
+/** Transactions read at once (each needs its own request). */
+const AT_ONCE = 6;
+
+/** Run `fn` over `items`, at most `n` at a time, keeping the order. */
+export async function inBatches<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+/**
+ * Every transaction of one payroll, newest first: pages through the
+ * provider's list until it runs out. `complete` is false only if the safety
+ * stop (MAX_PAGES) was reached, and the screen says so.
+ */
 export async function payrollActivity(
   get: (path: string) => Promise<unknown>,
   p: { id: string; name: string; token: Token },
   nameOf: Named,
-  limit = 50,
-): Promise<Activity[]> {
-  const txs = ((await get(`assets/${p.id}/transactions?order=desc&count=${limit}`)) ?? []) as { tx_hash: string; block_time: number }[];
-  const out: Activity[] = [];
-  for (const t of txs) {
+  maxPages = MAX_PAGES,
+): Promise<{ items: Activity[]; complete: boolean }> {
+  const txs: { tx_hash: string; block_time: number }[] = [];
+  let complete = false;
+  for (let page = 1; page <= maxPages; page++) {
+    const rows = ((await get(`assets/${p.id}/transactions?order=desc&count=${PAGE_SIZE}&page=${page}`)) ?? []) as { tx_hash: string; block_time: number }[];
+    txs.push(...rows);
+    if (rows.length < PAGE_SIZE) {
+      complete = true;
+      break;
+    }
+  }
+  const seen = new Set<string>();
+  const unique = txs.filter((t) => !seen.has(t.tx_hash) && !!seen.add(t.tx_hash));
+  const perTx = await inBatches(unique, AT_ONCE, async (t) => {
     const u = (await get(`txs/${t.tx_hash}/utxos`)) as { inputs: TxUtxo[]; outputs: TxUtxo[] } | null;
-    if (!u) continue;
+    if (!u) return [];
     const side = (list: TxUtxo[]): PotSide => {
       const o = list.find((x) => qty(x.amount, p.id) === 1n && x.inline_datum);
       if (!o) return null;
       const datum = parsePotDatum(o.inline_datum!, 0);
       return { datum, units: qty(o.amount, unitKey(datum.unit)) };
     };
-    for (const r of classify(side(u.inputs), side(u.outputs), nameOf))
-      out.push({ ...r, time: t.block_time * 1000, txHash: t.tx_hash, token: p.token, payrollName: p.name });
-  }
-  return out;
+    return classify(side(u.inputs), side(u.outputs), nameOf).map((r) => ({ ...r, time: t.block_time * 1000, txHash: t.tx_hash, token: p.token, payrollName: p.name }));
+  });
+  return { items: perTx.flat(), complete };
 }

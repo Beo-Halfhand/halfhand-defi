@@ -71,5 +71,29 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
   the UTxO; each one pays a tx fee and at least one unit of protocol fee.
 - **Funds sent to the script address without a pot NFT are lost.** They match
   no pot and no rule can spend them.
+- **People listed earlier are paid first, from pay they earn later too.**
+  Seniority protects a member from people added *after* them. It doesn't
+  protect a member's already-earned pay from pay that someone listed
+  *earlier* earns later: when the balance runs short, an earlier-listed payee
+  can collect first, including pay they earned after the later member's.
+  Approvers choose the list order at setup, so they could list a payee they
+  control ahead of a member with a future start and a very high rate, and it
+  would empty the pot after its start with no Withdraw. Withdraw itself always
+  leaves all earned pay. The app's My pay tells each member how many people
+  are paid ahead of them on each payroll. After the hackathon: pay by when the
+  pay was earned rather than by list position, or cap a new payee's rate
+  against the balance.
+- **The fee settings don't check the fee address's shape.** The settings
+  contract checks the fee rate, not that `fee_address` is an address an output
+  can reach (28-byte credential hashes, no pointer). An unreachable one, once
+  applied after its day's notice, would make every claim that owes a fee fail
+  in every pot until the settings key proposes a fix and waits out the notice
+  again. Today every settings datum this repo writes is checked first
+  (`deploy/src/feeAddress.ts`, copied in `off-chain/src/payday/feeAddress.ts`;
+  tests in `deploy/test/plan.test.ts` and `off-chain/src/payday/feeAddress.test.ts`),
+  and one key holds both propose and apply. Contract fix, after the
+  hackathon (it changes the settings script, so it means a redeploy): check
+  the address in `fee_settings_valid` (`payday_settings.ak`): payment hash 28
+  bytes, inline stake hash 28 bytes, no pointer.
 - **Validators are unaudited**, and so is ContractsLibrary v0.2.0, which the
   library itself labels a preview.

@@ -96,6 +96,11 @@ describe("command line and .env checks", () => {
     expect(() => feeSettings(address, { PAYDAY_FEE_DELAY_MS: String(MAX_FEE_DELAY_MS + 1) })).toThrow(/30 days/);
     const mainnet = serializeAddressObj(pubKeyAddress(keyHash), 1);
     expect(() => feeSettings(address, { PAYDAY_FEE_ADDRESS: mainnet })).toThrow(/testnet address/);
+    // Review R1: an address no output can reach would stop every claim that owes a fee; refused before anything is built.
+    expect(() => feeSettings(address, { PAYDAY_FEE_ADDRESS: "addr_test1gqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygpqgpsclpdq6" })).toThrow(/PAYDAY_FEE_ADDRESS: .*pointer/);
+    expect(() => feeSettings(address, { PAYDAY_FEE_ADDRESS: "addr_test1vz4u6dcckye" })).toThrow(/PAYDAY_FEE_ADDRESS: .*length/);
+    expect(() => settingsDatum({ feeBps: 50, feeAddress: "addr_test1gqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygpqgpsclpdq6" })).toThrow(/pointer/);
+    expect(feeSettings(address, { PAYDAY_FEE_ADDRESS: address }).fee.feeAddress).toBe(address);
   });
   it("uses the key's plain address, as cardano-cli builds it (no stake part)", async () => {
     // RFC 8032 test vector 1 secret key; public, never a real wallet.

@@ -34,11 +34,32 @@ export function plainAmount(a: bigint, t: Token): string {
 }
 
 const unitName = (t: Token) => (t.dollars ? "USD" : t.id === "ada" ? "ADA" : t.unit);
-const isoDate = (t: number) => new Date(t).toISOString().slice(0, 10);
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// Every date in an export is in the viewer's local time, the same as the
+// screen and its month and year filters; each row says its offset from UTC.
+/** yyyy-mm-dd in local time. */
+export const localDay = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+/** HH:MM in local time. */
+export const localClock = (t: number) => {
+  const d = new Date(t);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+/** The local offset from UTC at that moment, like "-08:00" (it changes with daylight saving). */
+export const utcOffset = (t: number) => {
+  const m = -new Date(t).getTimezoneOffset();
+  const a = Math.abs(m);
+  return `${m < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+};
 
 export function toRows(items: Activity[]) {
   return items.map((a) => ({
-    date: isoDate(a.time),
+    date: localDay(a.time),
+    time: localClock(a.time),
+    utcOffset: utcOffset(a.time),
     type: KIND_LABEL[a.kind],
     what: a.label,
     payroll: a.payrollName,
@@ -60,11 +81,12 @@ function csvCell(v: string): string {
 
 export function toCsv(items: Activity[]): string {
   const rows = toRows(items);
-  const head = ["date", "type", "what", "payroll", "member", "memberWallet", "amount", "fee", "currency", "transaction", "receipt"] as const;
+  const head = ["date", "time", "utcOffset", "type", "what", "payroll", "member", "memberWallet", "amount", "fee", "currency", "transaction", "receipt"] as const;
   return [head.join(","), ...rows.map((r) => head.map((k) => csvCell(r[k])).join(","))].join("\r\n") + "\r\n";
 }
 
-export const toJson = (items: Activity[]) => JSON.stringify({ exportedBy: "PayDay", records: toRows(items) }, null, 2) + "\n";
+export const toJson = (items: Activity[]) =>
+  JSON.stringify({ exportedBy: "PayDay", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, dates: "local time; utcOffset on each record", records: toRows(items) }, null, 2) + "\n";
 
 /** Pay collected this calendar year, per team member, largest first. */
 export function yearToDate(items: Activity[], now = Date.now()): { member: string; name: string | null; total: bigint; token: Token }[] {
@@ -101,3 +123,15 @@ export function periodRange(p: Period, now: Date): [number, number] {
   return [-Infinity, Infinity];
 }
 
+
+/**
+ * The export's file name, in local time, naming the period it holds:
+ * payday-history-2026-11 (a month), payday-history-2026 (a year), or the
+ * export day for all time.
+ */
+export function exportName(p: Period, now: Date): string {
+  const [from] = periodRange(p, now);
+  if (p === "all") return `payday-history-${localDay(now.getTime())}`;
+  const d = new Date(from);
+  return p.endsWith("month") ? `payday-history-${d.getFullYear()}-${pad(d.getMonth() + 1)}` : `payday-history-${d.getFullYear()}`;
+}
