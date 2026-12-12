@@ -16,6 +16,7 @@ export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected
   const [pays, setPays] = useState<MyPay[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
   const { version } = useSync();
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected
       .then(setPays)
       .catch((e) => setLoadErr(plainError(e)))
       .finally(() => setLoading(false));
-  }, [conn, version]);
+  }, [conn, version, again]);
 
   if (!conn && !demoMode)
     return (
@@ -65,7 +66,17 @@ export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected
   const many = pays.length > 1;
   return (
     <div className="stack">
-      {loadErr && <Notice tone="error">{loadErr}</Notice>}
+      {/* A read that failed after a Collect left the old figures on screen, "ready" and all, with Collect on (Preprod bot run 19, 12-12). */}
+      {loadErr && (
+        <div data-testid="pay-stale">
+          <Notice tone="error">
+            {loadErr} The figures below are from before that, so Collect is off until they're read again.{" "}
+            <button type="button" className="btn btn-small" onClick={() => setAgain((n) => n + 1)} disabled={loading}>
+              Read again
+            </button>
+          </Notice>
+        </div>
+      )}
       {many && (
         <p className="muted small pay-count" data-testid="pay-count">
           You're on {pays.length} payrolls. Collect from each one.
@@ -73,14 +84,14 @@ export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected
       )}
       {pays.map((pay, i) => (
         // Keyed by payroll, not by place on its list: a removal shifts the place, and the card (with its "Paid." line) must stay.
-        <PayCard key={`${pay.payrollId}#${pays.slice(0, i).filter((x) => x.payrollId === pay.payrollId).length}`} pay={pay} many={many} conn={conn} lovelace={lovelace} loading={loading} />
+        <PayCard key={`${pay.payrollId}#${pays.slice(0, i).filter((x) => x.payrollId === pay.payrollId).length}`} pay={pay} many={many} conn={conn} lovelace={lovelace} loading={loading} stale={loadErr !== null} />
       ))}
     </div>
   );
 }
 
 /** One payroll's pay: what's ready, the tiles, the cost line, and its own Collect. */
-function PayCard({ pay, many, conn, lovelace, loading }: { pay: MyPay; many: boolean; conn: Connected | null; lovelace: bigint | null; loading: boolean }) {
+function PayCard({ pay, many, conn, lovelace, loading, stale }: { pay: MyPay; many: boolean; conn: Connected | null; lovelace: bigint | null; loading: boolean; stale: boolean }) {
   const { blocked, label, run, result } = useAction("Paid. The money is in your wallet, and the payment is in Payment history.");
   return (
     <section className="card pay-card" data-testid="pay-card" data-payroll={pay.payrollName}>
@@ -132,7 +143,7 @@ function PayCard({ pay, many, conn, lovelace, loading }: { pay: MyPay; many: boo
       )}
       <button
         className="btn btn-primary btn-wide"
-        disabled={blocked || loading || pay.ready === 0n}
+        disabled={blocked || loading || stale || pay.ready === 0n}
         onClick={() =>
           run(async () => {
             if (!conn) throw new Error("Connect your wallet first.");

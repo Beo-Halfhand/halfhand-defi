@@ -6,6 +6,7 @@ import { chainGet, provider } from "./chain";
 import { paced } from "./paced";
 import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberName } from "./people";
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
+import { withWalletCaughtUp } from "./catchUp";
 import { aheadOfYou, approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
@@ -105,7 +106,7 @@ const notLive = () => new Error("Payments aren't switched on yet. You can try ev
 // Preprod, or in a devnet build (the bot walk-through) that devnet's own slot clock.
 const NETWORK: NetworkInput = __PAYDAY_DEVNET__ ? customNetwork({ name: "devnet", magic: __PAYDAY_DEVNET__.magic, systemStart: __PAYDAY_DEVNET__.systemStart, slotLengthMs: __PAYDAY_DEVNET__.slotLengthMs, epochLength: __PAYDAY_DEVNET__.epochLength }) : "preprod";
 
-function contractFor(wallet: BrowserWallet | null): PaydayContract {
+function contractFor(wallet: BrowserWallet | null, leftOut?: (refs: string[]) => void): PaydayContract {
   if (!record) throw notLive();
   // Reading needs no wallet; any object with a change address will do until one connects.
   const w = wallet ?? ({ getChangeAddress: async () => "" } as never);
@@ -116,9 +117,29 @@ function contractFor(wallet: BrowserWallet | null): PaydayContract {
     wallet: w,
     record,
     // The contract builds only from coins the network confirms (off-chain payer.ts); say which were left out.
-    onUnconfirmedUtxos: (refs) => console.warn(`PayDay left out ${refs.length} coin(s) your wallet lists but the network doesn't have: ${refs.join(", ")}`),
+    onUnconfirmedUtxos: (refs) => {
+      console.warn(`PayDay left out ${refs.length} coin(s) your wallet lists but the network doesn't have: ${refs.join(", ")}`);
+      leftOut?.(refs);
+    },
   });
 }
+
+/** How much of `unit` the chain holds at the wallet's addresses (not the wallet's own count). */
+async function chainHolds(w: BrowserWallet, unit: string): Promise<bigint> {
+  const used = await w.getUsedAddresses().catch(() => [] as string[]);
+  const addresses = [...new Set([await w.getChangeAddress(), ...used])];
+  let total = 0n;
+  for (const a of addresses) for (const u of await provider.fetchAddressUTxOs(a)) for (const x of u.output.amount) if (x.unit === unit) total += BigInt(x.quantity);
+  return total;
+}
+
+/**
+ * Build a money action from the wallet's coins. If the wallet still lists
+ * coins the last payment spent and that leaves it short while the chain holds
+ * enough, read the wallet again before saying anything (lib/catchUp.ts).
+ */
+const fromWallet = <T>(w: BrowserWallet, build: (c: PaydayContract) => Promise<T>): Promise<T> =>
+  withWalletCaughtUp((leftOut) => build(contractFor(w, leftOut)), (unit) => chainHolds(w, unit));
 
 async function myKeyHash(w: BrowserWallet) {
   return keyHashOf(await w.getChangeAddress());
@@ -272,7 +293,6 @@ export const payday = {
     await sameAccount(w);
     if (!p.token.unit) throw new Error(`${p.token.ticker} payroll isn't set up on this server yet (no ${p.token.id === "usdm" ? "USDM unit" : "USDCX_UNIT"}). Pick ADA, or ask the operator.`);
     await assertDecimals(p.token, chainGet);
-    const c = contractFor(w);
     const me = await myKeyHash(w);
     const members = [...new Set(p.approvers.map(keyHashOf))];
     if (!members.includes(me)) throw new Error("Add yourself as an approver: you're the one signing this.");
@@ -280,7 +300,7 @@ export const payday = {
     const people = p.people ?? [];
     const peopleError = setupPeopleError(people);
     if (peopleError) throw new Error(peopleError);
-    const { built, potId } = await c.createPot({ team: { members, threshold: p.approvalsNeeded }, unit, deposit: 0n, payees: toPayees(people), signers: [me] });
+    const { built, potId } = await fromWallet(w, (c) => c.createPot({ team: { members, threshold: p.approvalsNeeded }, unit, deposit: 0n, payees: toPayees(people), signers: [me] }));
     // Remember the names before sending: if the result is unclear and it lands
     // later, it still shows here as your payroll. A payroll that never lands
     // leaves an unused entry, which nothing reads.
@@ -294,7 +314,7 @@ export const payday = {
     oneApproverOnly(p.approvalsNeeded);
     await assertDecimals(p.token, chainGet);
     await sameAccount(w);
-    const built = await contractFor(w).addPayee(payrollId, { address: p.address, amount: p.amount, period: p.periodMs, start: p.start });
+    const built = await fromWallet(w, (c) => c.addPayee(payrollId, { address: p.address, amount: p.amount, period: p.periodMs, start: p.start }));
     return signSendConfirm(built, payrollId);
   },
 
@@ -304,19 +324,19 @@ export const payday = {
     if (blocked) throw new Error(blocked);
     await assertDecimals(payroll.token, chainGet);
     await sameAccount(w);
-    return signSendConfirm(await contractFor(w).topUp(payroll.id, amount), payroll.id);
+    return signSendConfirm(await fromWallet(w, (c) => c.topUp(payroll.id, amount)), payroll.id);
   },
 
   stopPay: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
     await sameAccount(w);
-    return signSendConfirm(await contractFor(w).cancelPayee(payrollId, index), payrollId);
+    return signSendConfirm(await fromWallet(w, (c) => c.cancelPayee(payrollId, index)), payrollId);
   },
 
   removePerson: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
     oneApproverOnly(approvalsNeeded);
     await sameAccount(w);
-    return signSendConfirm(await contractFor(w).removePayee(payrollId, index), payrollId);
+    return signSendConfirm(await fromWallet(w, (c) => c.removePayee(payrollId, index)), payrollId);
   },
 
   /**
@@ -383,7 +403,7 @@ export const payday = {
     if (mine.length === 0) throw new Error("This wallet isn't on that payroll any more. Reload the page to see your pay.");
     const spot = mine.length === 1 ? mine[0] : mine.find((x) => x.index === index);
     if (!spot) throw new Error("This payroll changed while you were looking. Reload the page, then collect again.");
-    const { built } = await c.claim(spot.pot.id, spot.index);
+    const { built } = await fromWallet(w, (fresh) => fresh.claim(spot.pot.id, spot.index));
     return signSendConfirm(built, spot.pot.id);
   },
 

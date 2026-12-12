@@ -153,3 +153,10 @@ describe("the wallet switched accounts behind the app's back", () => {
     expect(plainError(e)).toBe(e.message);
   });
 });
+
+describe("a 429 wrapped in a read's message (Preprod bot run 16, 12-12)", () => {
+  it("reads as the network being busy, not as raw JSON", () => {
+    const err = new Error('mint: fetching the outputs of 3fdd4309 failed: {"data":"","headers":{"content-length":"2"},"status":429}');
+    expect(plainError(err)).toBe("The network is busy. Wait a minute and try again.");
+  });
+});

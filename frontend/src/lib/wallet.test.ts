@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { rememberAccount, sameAccount, sumBalance, walletBalance, walletChoices } from "./wallet";
+import { checkPreprod, rememberAccount, sameAccount, sumBalance, walletBalance, walletChoices } from "./wallet";
 
 const PDUSD = "1862f4e4" + "00".repeat(24) + "7064555344";
 const u = (amount: [string, string][]) => ({ output: { amount: amount.map(([unit, quantity]) => ({ unit, quantity })) } });
@@ -71,5 +71,38 @@ describe("sign-in: one button per wallet", () => {
   });
   it("names match whatever their case or spacing", () => {
     expect(walletChoices([w("a", "1AM", "i"), w("b", " 1am ", "i")])).toEqual([w("a", "1AM", "i")]);
+  });
+});
+
+describe("sign-in: the network check reads more than one coin, and gives the provider time (Preprod bot run 25, 12-12)", () => {
+  const coin = (h: string) => ({ input: { txHash: h.repeat(64), outputIndex: 0 }, output: { address: "", amount: [] } });
+  const preprod = (coins: string[]) => ({ getNetworkId: async () => 0, getUtxos: async () => coins.map(coin) }) as never;
+  const DIFFERENT = { ok: false, reason: "Your wallet is on a different test network. Switch it to Preprod, then connect again." };
+
+  it("the newest coin's tx isn't readable yet, an older one is: Preprod", async () => {
+    const asked: string[] = [];
+    const get = async (path: string) => (asked.push(path), path.includes("a".repeat(64)) ? null : { hash: "x" });
+    await expect(checkPreprod(preprod(["a", "b"]), { get, waits: [], sleep: async () => {} })).resolves.toEqual({ ok: true });
+    expect(asked).toEqual([`txs/${"a".repeat(64)}`, `txs/${"b".repeat(64)}`]);
+  });
+
+  it("one new coin the provider hasn't caught up with: looks again after a wait, then Preprod", async () => {
+    let calls = 0;
+    const slept: number[] = [];
+    const get = async () => (++calls < 3 ? null : { hash: "x" });
+    await expect(checkPreprod(preprod(["c"]), { get, waits: [5_000, 10_000, 15_000], sleep: async (ms) => void slept.push(ms) })).resolves.toEqual({ ok: true });
+    expect(slept).toEqual([5_000, 10_000]);
+  });
+
+  it("none of its transactions is on Preprod, after every wait: a different network", async () => {
+    const slept: number[] = [];
+    await expect(checkPreprod(preprod(["d", "e"]), { get: async () => null, waits: [5_000, 10_000], sleep: async (ms) => void slept.push(ms) })).resolves.toEqual(DIFFERENT);
+    expect(slept).toEqual([5_000, 10_000]);
+  });
+
+  it("an empty wallet and Mainnet, as before", async () => {
+    await expect(checkPreprod(preprod([]), { get: async () => null })).resolves.toEqual({ ok: true });
+    const main = { getNetworkId: async () => 1, getUtxos: async () => [] } as never;
+    await expect(checkPreprod(main)).resolves.toMatchObject({ ok: false, reason: expect.stringContaining("Mainnet") });
   });
 });

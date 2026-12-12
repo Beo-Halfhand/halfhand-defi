@@ -38,24 +38,45 @@ export type NetworkVerdict =
   | { ok: true }
   | { ok: false; reason: string };
 
+/** How many of the wallet's transactions the network check looks up. */
+export const NETWORK_SAMPLE = 5;
+/**
+ * Waits before looking again when none of them is found. The provider lists a
+ * new coin at an address before it can return the transaction that made it
+ * (about 20-30 s on Preprod, 12-12), and a wallet lists its own new coins
+ * sooner still.
+ */
+export const NETWORK_RECHECK_MS = [5_000, 10_000, 15_000];
+
 /**
  * Refuse anything but preprod. CIP-30 only reports 0 (any testnet) or 1
- * (mainnet), so a 0 is checked further: one of the wallet's transactions must
- * exist on preprod. A preview wallet's history won't be there.
+ * (mainnet), so a 0 is checked further: the wallet's transactions must exist
+ * on preprod. A preview wallet's history won't be there. One found is enough;
+ * only when none of up to NETWORK_SAMPLE is found, after the waits, is the
+ * wallet said to be elsewhere. One new coin the provider hadn't caught up with
+ * once told the team wallet it was on another network (Preprod bot run 25, 12-12).
  */
-export async function checkPreprod(wallet: BrowserWallet): Promise<NetworkVerdict> {
+export async function checkPreprod(
+  wallet: Pick<BrowserWallet, "getNetworkId" | "getUtxos">,
+  o: { get?: (path: string) => Promise<unknown>; waits?: readonly number[]; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<NetworkVerdict> {
+  const get = o.get ?? chainGet;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const id = await wallet.getNetworkId();
   if (id === 1)
     return { ok: false, reason: "Your wallet is set to real money (Mainnet). PayDay is in test mode for now: switch your wallet to the Preprod test network, then connect again." };
   if (id !== 0) return { ok: false, reason: "Your wallet is on a network PayDay doesn't know. Switch it to the Preprod test network, then connect again." };
 
-  const utxos = await wallet.getUtxos();
-  const sample = utxos[0]?.input.txHash;
-  if (!sample) return { ok: true }; // empty wallet: nothing to compare yet
-  const tx = await chainGet(`txs/${sample}`);
-  if (tx === null)
-    return { ok: false, reason: "Your wallet is on a different test network. Switch it to Preprod, then connect again." };
-  return { ok: true };
+  const waits = o.waits ?? NETWORK_RECHECK_MS;
+  for (let round = 0; ; round++) {
+    const utxos = await wallet.getUtxos();
+    const sample = [...new Set(utxos.map((u) => u.input.txHash))].slice(0, NETWORK_SAMPLE);
+    if (sample.length === 0) return { ok: true }; // empty wallet: nothing to compare yet
+    for (const hash of sample) if ((await get(`txs/${hash}`)) !== null) return { ok: true };
+    if (round >= waits.length)
+      return { ok: false, reason: "Your wallet is on a different test network. Switch it to Preprod, then connect again." };
+    await sleep(waits[round]);
+  }
 }
 
 /** ADA, the payroll dollar (pdUSD / USDCx) and USDM, in base units. */

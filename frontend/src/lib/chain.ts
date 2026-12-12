@@ -1,9 +1,10 @@
-import { BlockfrostProvider } from "@meshsdk/core";
+import { StrictProvider } from "./strictProvider";
 
 // All chain reads go through the local /chain proxy (see vite.config.ts), which
 // adds the provider key server-side. The page itself never holds the key.
 export const chainSource = __CHAIN_SOURCE__;
-export const provider = new BlockfrostProvider("/chain");
+// A failed read throws ("The network is busy"), never reads as "nothing there" (lib/strictProvider.ts).
+export const provider = new StrictProvider("/chain", (path) => chainGet(path));
 
 /** Raw GET against the provider; resolves null on 404. */
 export async function chainGet<T = unknown>(path: string): Promise<T | null> {

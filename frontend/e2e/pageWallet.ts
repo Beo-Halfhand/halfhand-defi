@@ -27,11 +27,24 @@ export function collectErrors(page: Page): { errors: string[]; notFound: string[
  * `beforeSign` runs before each signature, like a person still looking at the
  * wallet's popup: a test can hold it there.
  */
-export async function connectableWallet(page: Page, ledger: FakeLedger, wallet: MeshWallet, address: string, opts: { beforeSign?: () => Promise<void> } = {}) {
-  await page.exposeFunction("ledgerUtxos", () => ledger.at(address).map((u) => toTxUnspentOutput(toMesh(u)).toCbor()));
+export async function connectableWallet(
+  page: Page,
+  ledger: FakeLedger,
+  wallet: MeshWallet,
+  address: string,
+  opts: { beforeSign?: () => Promise<void>; staleAfterSignMs?: number } = {},
+) {
+  // `staleAfterSignMs`: after each signature the wallet keeps listing the coins it had before, like Lace
+  // until it syncs (the app, not the wallet, sends the payment).
+  let stale: { until: number; list: string[] } | null = null;
+  const list = () => ledger.at(address).map((u) => toTxUnspentOutput(toMesh(u)).toCbor() as string);
+  await page.exposeFunction("ledgerUtxos", () => (stale && Date.now() < stale.until ? stale.list : list()));
   await page.exposeFunction("ledgerSign", async (tx: string) => {
     await opts.beforeSign?.();
-    return wallet.signTx(tx, true, false);
+    const before = list();
+    const witness = await wallet.signTx(tx, true, false);
+    if (opts.staleAfterSignMs) stale = { until: Date.now() + opts.staleAfterSignMs, list: before };
+    return witness;
   });
   await page.addInitScript((hex: string) => {
     const w = window as unknown as { ledgerUtxos: () => Promise<string[]>; ledgerSign: (tx: string) => Promise<string> };

@@ -122,6 +122,7 @@ export function plainError(err: unknown): string {
   const code = (err as { code?: unknown })?.code;
   if (typeof code === "string" && UNCLEAR[code]) return UNCLEAR[code];
   if (code === "SCRIPT_FAILED") return SCRIPT_FAILED_TEXT;
+  if (code === "WALLET_BEHIND") return String((err as Error).message);
   if (code === "INSUFFICIENT_FUNDS") return notEnough(err);
   const e = err as { code?: number; info?: string; message?: string; status?: number; response?: { status?: number; data?: unknown } };
   const text = String(e?.info ?? e?.message ?? (typeof err === "string" ? err : "")).trim();
@@ -138,7 +139,8 @@ export function plainError(err: unknown): string {
 
   if (status === 403 || status === 401) return "The chain provider refused the API key. Check DEMETER_API_KEY (or BLOCKFROST_PROJECT_ID) in .env, then restart `just frontend`.";
   if (status === 404) return "Not found yet. If you just sent it, wait a few seconds and refresh.";
-  if (status === 429) return "The network is busy. Wait a minute and try again.";
+  // A 429 can also come wrapped in a read's message: "mint: fetching the outputs of … failed: {…"status":429}" (Preprod bot run 16, 12-12).
+  if (status === 429 || /"status":\s*429\b/.test(text)) return "The network is busy. Wait a minute and try again.";
   if (status && status >= 500) return "The network is having trouble right now. Try again in a minute.";
 
   if (/insufficient|not enough|utxo balance insufficient|balance/.test(lower))
