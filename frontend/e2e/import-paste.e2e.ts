@@ -188,3 +188,28 @@ test("junk rows still list their problems, pasted or imported from the line; Cre
   await nothingSent(page, ledger, signs);
   expect(errors).toEqual([]);
 });
+
+test("a file chosen while pasted rows wait: the file's person is added, the 3 pasted rows still wait and Create stays held", async ({ page }) => {
+  // Review M1 (12-12): a file import emptied the box, so the 3 pasted rows were dropped and Create went ahead without them.
+  test.setTimeout(60_000);
+  const { errors } = collectErrors(page);
+  const { ledger, signs } = await signedIn(page);
+  const box = await openImport(page);
+  const text = box.getByRole("textbox", { name: "Paste rows" });
+  await text.fill(CSV);
+  const pending = form(page).getByTestId("import-pending");
+  await expect(pending).toContainText("You pasted 3 rows that aren't added yet.");
+
+  const file = [CSV.split("\n")[0], `Cy Park,${someone(0x24)},15,weekly,${ymd(Date.now())}`].join("\n");
+  await box.getByTestId("import-file").setInputFiles({ name: "team.csv", mimeType: "text/csv", buffer: Buffer.from(file) });
+  await expect(box.locator(".notice-ok")).toContainText("Added 1 team member from team.csv.");
+  await expect(form(page).getByTestId("will-add")).toContainText("Cy Park");
+
+  // The pasted rows are still in the box, still waiting.
+  await expect(text).toHaveValue(CSV);
+  await expect(pending).toContainText("You pasted 3 rows that aren't added yet.");
+  await form(page).getByRole("button", { name: "Create payroll" }).click();
+  await expect(pending.locator(".notice-error")).toContainText("You pasted 3 rows that aren't added yet.");
+  await nothingSent(page, ledger, signs);
+  expect(errors).toEqual([]);
+});

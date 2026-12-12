@@ -39,7 +39,8 @@ export function useImport({ rows, token, onImport }: { rows: Row[]; token: Token
     setErrors(null);
     const added = r.rows.length - rows.filter((x) => r.rows.includes(x)).length;
     onImport(r.rows, added);
-    setText("");
+    // Only an import from the box empties it: a file leaves rows pasted there waiting (review M1, 12-12).
+    if (from === FROM_PASTE) setText("");
     setDone(`Added ${added} team member${added === 1 ? "" : "s"} from ${from}. Check them below.`);
   }
 
