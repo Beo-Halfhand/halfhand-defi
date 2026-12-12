@@ -7,7 +7,7 @@ import { chainGet, provider } from "./chain";
 import { paced } from "./paced";
 import { knownApproverAddresses, nameFor, rememberApproverAddresses, rememberName } from "./people";
 import { setupPeopleError, toPayees, type NewPerson } from "./backpay";
-import { withWalletCaughtUp } from "./catchUp";
+import { withWalletCaughtUp, type Coin } from "./catchUp";
 import { aheadOfYou, approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, orderPayrolls } from "./payrolls";
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
@@ -107,10 +107,27 @@ const notLive = () => new Error("Payments aren't switched on yet. You can try ev
 // Preprod, or in a devnet build (the bot walk-through) that devnet's own slot clock.
 const NETWORK: NetworkInput = __PAYDAY_DEVNET__ ? customNetwork({ name: "devnet", magic: __PAYDAY_DEVNET__.magic, systemStart: __PAYDAY_DEVNET__.systemStart, slotLengthMs: __PAYDAY_DEVNET__.slotLengthMs, epochLength: __PAYDAY_DEVNET__.epochLength }) : "preprod";
 
-function contractFor(wallet: BrowserWallet | null, leftOut?: (refs: string[]) => void): PaydayContract {
+/** The wallet, unchanged except that `heard` hears each list of coins its getUtxos gives. */
+function listing(wallet: BrowserWallet, heard: (coins: readonly Coin[]) => void): BrowserWallet {
+  return new Proxy(wallet, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      if (prop !== "getUtxos") return value.bind(target);
+      return async (...args: unknown[]) => {
+        const coins = await value.apply(target, args);
+        if (Array.isArray(coins)) heard(coins);
+        return coins;
+      };
+    },
+  });
+}
+
+function contractFor(wallet: BrowserWallet | null, leftOut?: (refs: string[]) => void, listed?: (coins: readonly Coin[]) => void): PaydayContract {
   if (!record) throw notLive();
   // Reading needs no wallet; any object with a change address will do until one connects.
-  const w = wallet ?? ({ getChangeAddress: async () => "" } as never);
+  // The coins the wallet lists are heard too, so a short build can tell its kept coins from those left out (lib/catchUp.ts).
+  const w = wallet ? (listed ? listing(wallet, listed) : wallet) : ({ getChangeAddress: async () => "" } as never);
   return new PaydayContract({
     provider,
     network: NETWORK,
@@ -142,7 +159,7 @@ async function chainHolds(w: BrowserWallet, unit: string): Promise<bigint> {
  * enough, read the wallet again before saying anything (lib/catchUp.ts).
  */
 const fromWallet = <T>(w: BrowserWallet, build: (c: PaydayContract) => Promise<T>): Promise<T> =>
-  withWalletCaughtUp((leftOut) => build(contractFor(w, leftOut)), (unit) => chainHolds(w, unit));
+  withWalletCaughtUp((leftOut, listed) => build(contractFor(w, leftOut, listed)), (unit) => chainHolds(w, unit));
 
 async function myKeyHash(w: BrowserWallet) {
   return keyHashOf(await w.getChangeAddress());

@@ -87,6 +87,33 @@ describe("a wallet that still lists the coins its last payment spent (Preprod bo
     expect((err as { code?: string }).code).toBe("INSUFFICIENT_FUNDS");
   });
 
+  it("really short (review M2): 60 ADA on chain, needs 100, one spent coin listed: 'not enough' at once, no wait", async () => {
+    // The wallet lists its 60 ADA coin (on chain, kept) and one coin its last payment spent (left out).
+    // Mesh: required 100, available 60, missing 40. The chain's 60 is the kept coin itself: nothing beyond it to wait for.
+    const live = { input: { txHash: "dd".repeat(32), outputIndex: 0 }, output: { amount: [{ unit: "lovelace", quantity: "60000000" }] } };
+    const spent = { input: { txHash: "aa".repeat(32), outputIndex: 0 }, output: { amount: [{ unit: "lovelace", quantity: "50000000" }] } };
+    const shortAda = Object.assign(new Error("40000000 of lovelace are missing"), {
+      code: "INSUFFICIENT_FUNDS",
+      details: { unit: "lovelace", missing: 40_000_000n, required: 100_000_000n, available: 60_000_000n },
+    });
+    let reads = 0;
+    const slept: number[] = [];
+    const err = await withWalletCaughtUp(
+      async (leftOut, listed) => {
+        reads++;
+        listed?.([live, spent]);
+        leftOut(["aa".repeat(32) + "#0"]);
+        throw shortAda;
+      },
+      async () => 60_000_000n,
+      { ...noSleep, sleep: async (ms) => void slept.push(ms) },
+    ).catch((e) => e);
+    expect(reads).toBe(1);
+    expect(slept).toEqual([]);
+    expect(err).toBe(shortAda);
+    expect(plainError(err)).not.toMatch(/hasn't caught up/);
+  });
+
   it("any other error goes straight through", async () => {
     let reads = 0;
     const boom = Object.assign(new Error("Provider returned 429"), { status: 429 });
