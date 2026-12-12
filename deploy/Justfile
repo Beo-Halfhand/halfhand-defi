@@ -14,6 +14,11 @@ build: _install
 test: _install
     @npm run --silent test
 
+# Rebuild the preprod scripts from ../blueprint/plutus.json and compare their
+# hashes with deployments/preprod.json and the README. No chain, no key.
+check-preprod: _install
+    @npm run --silent check-preprod
+
 # End-to-end on a running devnet (INDEXER_URL set): deploy, create a pot, pay.
 test-devnet: _install
     @npm run --silent test:devnet

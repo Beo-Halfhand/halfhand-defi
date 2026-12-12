@@ -7,7 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "deploy": "tsx src/deploy.ts",
-    "test": "vitest run test/plan.test.ts",
+    "test": "vitest run test/plan.test.ts test/preprod-record.test.ts",
+    "check-preprod": "vitest run test/preprod-record.test.ts",
     "test:devnet": "vitest run test/devnet.e2e.test.ts"
   },
   "dependencies": {

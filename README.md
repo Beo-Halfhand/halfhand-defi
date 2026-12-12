@@ -11,6 +11,26 @@ Built for the Cardano DevX hackathon. Runs on the **preprod** test network.
 
 Beo Halfhand (solo).
 
+## DevEx requirements
+
+Each hackathon requirement, where this repo meets it, and how to check it.
+Every command runs from the root of a fresh clone. You need the tools listed
+in [Run it](#run-it).
+
+| Requirement | Where it is met | How to check it |
+|---|---|---|
+| `just build` passes on a fresh clone | Root `Justfile`: compiles the contracts in `on-chain/` (writes `blueprint/plutus.json`), then builds `off-chain/` and `deploy/` | `just build` ends with "✓ Build complete" |
+| `just test` passes on a fresh clone | Root `Justfile`: contract tests (`on-chain/validators/payday.test.ak`, 138 tests; `on-chain/lib/payroll/rules.ak`, 10 more), off-chain, deploy and app tests, then the whole flow on a local devnet (`devnet/scripts/devnet-test.sh`) | `just test` ends with "✓ All tests passed" |
+| `just frontend` starts the app | Root `Justfile` runs the web app in `frontend/` on preprod | `just frontend`, then open http://localhost:5173. With no provider key in `.env`, open http://localhost:5173/?demo instead |
+| First commit is cardano-init's output, untouched | Commit `8bb8fe2` "chore: scaffold project with cardano-init" (Aiken, MeshJS, Yaci DevKit) | `git log --reverse --oneline \| head -1` prints `8bb8fe2`; `git show --stat 8bb8fe2` lists only the scaffold's 29 files |
+| Uses contracts-library | `on-chain/aiken.toml` line 19 (`input-output-hk/contracts-library-aiken` v0.2.0), imported in `on-chain/validators/payday.ak`, `on-chain/validators/payday_settings.ak` and `on-chain/lib/payroll/`. Which parts and why: [Prior work](#prior-work) | `grep -rn "use contracts_library" on-chain/validators on-chain/lib` |
+| Our own validators, with tests | `on-chain/validators/payday.ak` (the payroll pot and its token policy) and `on-chain/validators/payday_settings.ak` (fee settings); rules in `on-chain/lib/payroll/`. Each attack and the test that stops it: [`SECURITY.md`](SECURITY.md) | `just -f on-chain/Justfile test` |
+| Validators on preprod, with script addresses and policy IDs | [Preprod addresses](#preprod-addresses) below; the same values in `deployments/preprod.json` | Look up the launch transaction `3fdd4309…5117` on any preprod explorer |
+| What runs on preprod is this repo's latest compiled code | `deploy/test/preprod-record.test.ts` compiles both validators from `on-chain/`, applies the same settings the launch used, and compares the resulting hashes and addresses with `deployments/preprod.json` and the table below. It fails if any contract code changes without a new deploy | `just check-preprod` (also part of `just test`). On a preprod explorer, output #1 of the launch transaction holds a reference script with hash `e95f7088…8dd5`, the pot script hash in the table |
+| Frontend reads a preprod provider key from `.env` | `.env.example`: a free preprod key from [Demeter](https://demeter.run) (`DEMETER_API_KEY`) or [Blockfrost](https://blockfrost.io) (`BLOCKFROST_PROJECT_ID`). See [Settings (.env)](#settings-env) | `cp .env.example .env`, add a key, run `just frontend`. The server's first line names the provider, never the key |
+| Demo data only | The app's example mode shows an invented team, Northwind Studio, with invented people and addresses (`frontend/src/lib/payday.ts`, "example data"). Tests use invented names and throwaway wallets. Preprod pays in test tokens (test ADA, pdUSD, tUSDM), never real money | Open http://localhost:5173/?demo: a yellow line says "Example data. These people and payments aren't real." Every example address in `frontend/src/lib/payday.ts` contains `example0only` |
+| README lists the team and an overview | [Team](#team) above, [How it works](#how-it-works) below | Read on |
+
 ## How it works
 
 1. A team (say 2 of 3 founders) opens a payroll pot and funds it with ADA or
@@ -56,19 +76,24 @@ The full rules are in [`spec/payday.md`](spec/payday.md). What each check
 protects against, and the test that proves it, is in
 [`SECURITY.md`](SECURITY.md).
 
-## Kickoff requirements: where they live
+## What the contract won't allow
 
-| Requirement | Where it is |
+Each line is a rule the payroll contract enforces, next to the test in
+`on-chain/validators/payday.test.ak` that proves it. `just test` runs them
+all.
+
+| The contract won't allow | Test that proves it |
 |---|---|
-| New public repo; first commit is cardano-init's output | Commit `8bb8fe2` "chore: scaffold project with cardano-init" (Aiken, MeshJS, Yaci DevKit), untouched |
-| Uses ContractsLibrary | `on-chain/aiken.toml:19-20` (`input-output-hk/contracts-library-aiken` v0.2.0). Settings: `on-chain/validators/payday_settings.ak:14` (`settings/reference`), used at `:38` (`reference_spend`) and `:53` (`reference_mint`). Authorization: `on-chain/validators/payday.ak:21`, used at `:117` (`is_authorized`). Fee read: `payday.ak:22` (`settings/utils`), used at `:329` (`get_settings_datum`). Team approvals: `on-chain/lib/payroll/rules.ak:11-12` (`smart_wallet` checks and `WalletConfig`), used at `:136` (`members_signed`). See [Prior work](#prior-work) |
-| Our own validators | `on-chain/validators/payday.ak` (the payroll pot and its NFT policy), `on-chain/validators/payday_settings.ak` (fee settings); rules in `on-chain/lib/payroll/` |
-| Tests for our validators | `on-chain/validators/payday.test.ak` (138 tests, attack by attack in [`SECURITY.md`](SECURITY.md)) and `on-chain/lib/payroll/rules.ak` (10 more) |
-| `just build` and `just test` pass, devnet end to end included | Root `Justfile`. On the devnet: `off-chain/src/payday/payday.devnet.test.ts`, `deploy/test/devnet.e2e.test.ts`, and the app driven in headless Chromium (`frontend/e2e/bot-walkthrough.e2e.ts`, `bot-chaos.e2e.ts`), run by `devnet/scripts/devnet-test.sh` |
-| Validators on preprod; script addresses and policy IDs in the README | [Preprod addresses](#preprod-addresses) below; the same facts in `deployments/preprod.json` |
-| README lists the team and an overview | [Team](#team) and [How it works](#how-it-works) above |
-| Frontend on preprod with one command | `just frontend` (http://localhost:5173). No provider key yet? `http://localhost:5173/?demo` shows every screen with made-up example data and sends nothing |
-| `.env.example` that takes a preprod provider key | `.env.example`; a free preprod key from [Demeter](https://demeter.run) (`DEMETER_API_KEY`) or [Blockfrost](https://blockfrost.io) (`BLOCKFROST_PROJECT_ID`), see [Settings (.env)](#settings-env) |
+| Approvers withdrawing pay a member has already earned. Every withdrawal has to leave all earned, uncollected pay in the payroll | `withdraw_below_owed_pay_fails` |
+| A withdrawal that leaves the earned pay but no room for PayDay's highest possible fee | `withdraw_leaving_owed_without_fee_reserve_fails` |
+| A stop that cancels pay periods someone has already completed | `cancel_backdated_skips_earned_pay_fails`, and `cancelled_payee_claims_pay_earned_before_end` (the completed periods still pay out after the stop) |
+| A member receiving less than the full amount they collect. PayDay's fee comes out of the payroll on top of the pay | `claim_pays_payee_short_fails` |
+| A fee above 5% | `fee_settings_reject_over_cap` (the fee settings refuse it) and `claim_fee_settings_over_cap_fails` (a claim refuses it) |
+
+One limit: if a payroll runs short, people are paid in the order they were
+added (`senior_payee_claims_from_short_pot`,
+`junior_payee_waits_while_pot_is_short_fails`). My pay shows each member how
+many people are paid ahead of them. More in [`SECURITY.md`](SECURITY.md).
 
 ## How it makes money
 
@@ -192,18 +217,25 @@ fills in the table below. Running it a second time is refused unless you add
 | Protocol fee | 50 bps (0.50%) |
 <!-- payday-preprod:end -->
 
-## Layout
+To check that these are the scripts this repo compiles today, run
+`just check-preprod`: it builds `on-chain/` and compares the hashes.
+
+## Repo layout
+
+cardano-init made `on-chain/`, `off-chain/`, `devnet/`, `spec/` and
+`blueprint/`. We added `frontend/`, `deploy/` and `deployments/`; the
+hackathon allows extra folders.
 
 ```
-on-chain/      Aiken contracts: the payroll pot and the fee settings (writes blueprint/plutus.json)
-off-chain/     MeshJS transaction building for the app
+on-chain/      Aiken contracts: the payroll pot and the fee settings, with their tests
+off-chain/     MeshJS code that builds the transactions the app sends
 frontend/      The web app (Vite + React + MeshJS), preprod only
-deploy/        Preprod launch script and the devnet end-to-end test
-devnet/        Local Yaci DevKit devnet for tests
+deploy/        The preprod launch, the check that preprod matches this repo, and a devnet test of the whole flow
+devnet/        A local Yaci DevKit devnet for the tests
 spec/          What the contracts do, in plain Markdown
-blueprint/     Contract blueprint, generated by the on-chain build
-deployments/   Addresses written by the deploy script
-SECURITY.md    Threats, the checks that stop them, and the tests that prove it
+blueprint/     The compiled contracts (plutus.json, written by just build)
+deployments/   What the preprod launch and the test token mints recorded
+SECURITY.md    Each attack, the check that stops it, and the test that proves it
 ```
 
 ## Prior work

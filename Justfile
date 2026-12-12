@@ -51,6 +51,12 @@ test-deploy:
 deploy-preprod-dry-run *args: build-on-chain
     @just -f deploy/Justfile dry-run {{args}}
 
+# Check that the contracts on preprod are this repo's: compile on-chain/, then
+# compare the script hashes with deployments/preprod.json and the README.
+check-preprod: build-on-chain
+    @echo '{{BOLD + CYAN}}▶ deploy · preprod = this repo? · MeshJS{{NORMAL}}'
+    @just -f deploy/Justfile check-preprod
+
 # Deploy Payday to preprod with the key named by PAYDAY_DEPLOY_SKEY in .env.
 deploy-preprod *args: build-on-chain
     @just -f deploy/Justfile preprod {{args}}
