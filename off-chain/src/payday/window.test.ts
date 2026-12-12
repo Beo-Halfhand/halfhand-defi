@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PaydayContract } from "./contract.js";
+import { PaydayContract, UPPER_MS } from "./contract.js";
 import type { Payee, PotDatum } from "./data.js";
 
 // A claim's or a removal's time window starts at the network's newest block or
@@ -16,7 +16,6 @@ const DOLLAR_KEY = DOLLAR_UNIT.policy + DOLLAR_UNIT.name;
 const DAY = 86_400_000;
 const TIP = 1_797_016_303_000; // the newest block's time (whole seconds, as providers give it)
 const NOW = TIP + 60_000; // the clock, a minute past the newest block
-const UPPER_MS = 120_000;
 
 type Item = { kind?: string; from?: number; until?: number };
 
@@ -60,7 +59,7 @@ function setup(o: { tip?: () => Promise<unknown>; payee: Partial<Payee> }) {
 }
 
 describe("a claim's window opens no later than the network's newest block (run 2, 12-11)", () => {
-  it("claim: opens at the newest block when the clock less 20 s is past it; closes 2 minutes after the clock", async () => {
+  it("claim: opens at the newest block when the clock less 20 s is past it; closes UPPER_MS (10 minutes) after the clock", async () => {
     const { c, window, tipReads } = setup({ payee: {} });
     await c.claim("x", 0);
     expect(tipReads).toEqual(["latest"]);

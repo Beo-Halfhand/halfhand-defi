@@ -212,7 +212,8 @@ Off-chain notes:
   (`Claim`, `RemovePayee`, and the claim quote) at the clock less 20 s or the
   newest block's time, whichever is earlier, so it is never in the ledger's
   future (`OutsideValidityIntervalUTxO` with the ledger's slot before
-  `invalidBefore`, preprod 12-11). Close it 2 minutes after the clock.
+  `invalidBefore`, preprod 12-11). Close it 10 minutes after the clock, like
+  every other transaction (below).
 - Recompute indexes after a `RemovePayee`; check a new payee can actually sign
   or run their script before adding them.
 - Pots are found by NFT. Before trusting one, check the `payday` parameters
@@ -225,6 +226,14 @@ Off-chain notes:
   `BadInputsUTxO`, on every retry (preprod, 12-10).
 - Give every transaction a short upper validity bound, also the ones whose
   rule needs none (`Create`, `TopUp`; the validator doesn't read it there).
+  Off-chain sets it 10 minutes after the clock at build time (`UPPER_MS`;
+  `upperMs` changes it). The window starts before the wallet signs, and
+  Preprod can go more than 2 minutes without a block: with 2 minutes, two
+  payments expired unsent (bot runs 32 and 37, 12-12). The cost: an added
+  person starts, and a stop takes effect, 10 minutes out; a claim holds the
+  pay of people listed earlier up to 10 minutes ahead (the app's funding
+  plan counts the same window, `HOLD_AHEAD_MS`); and an unclear send takes
+  up to about 12 minutes to call "didn't go through".
   If a send's result is unclear (the submit's outcome is unknown, or it isn't
   found in a block in time), it may still land. Until it is found, or the
   chain's tip passes that bound, or the pot it spends moves to another

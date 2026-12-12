@@ -55,7 +55,7 @@ export function walletKey(address: string): string {
  * My pay's "paid ahead of you": people listed before `index` who can still
  * collect first. That's anyone owed pay now, still being paid, or stopped with
  * a payday still to come before the stop (a stop can be set ahead; Stop pay's
- * own is about two minutes ahead, and counts only if a payday falls in it).
+ * own is 10 minutes ahead (the tx's upper bound), and counts only if a payday falls in it).
  * Not this wallet's own earlier place on the same payroll.
  */
 export function aheadOfYou(payees: Payee[], index: number, now: number): number {

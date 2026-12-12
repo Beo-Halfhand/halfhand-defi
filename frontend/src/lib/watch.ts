@@ -11,6 +11,7 @@
 //
 // The watch is kept in localStorage, so a reload or a second tab keeps the
 // buttons off too. Nothing here sends anything: it only reads.
+import { UPPER_MS } from "payday-off-chain";
 
 export type Watch = {
   txHash: string;
@@ -39,6 +40,12 @@ export type Verdict = "landed" | "scriptFailed" | "gone" | "wait";
 
 /** Slots start on whole seconds and blocks come every ~20 s: wait a little past the bound. */
 export const TIP_MARGIN_MS = 60_000;
+/**
+ * The longest an unclear send can take to settle, in whole minutes, as the
+ * screen says it: the tx's window (UPPER_MS, from when it was built), the
+ * margin past it, and two reads to be sure. A send that lands settles sooner.
+ */
+export const UNCLEAR_MAX_MINUTES = Math.ceil((UPPER_MS + TIP_MARGIN_MS) / 60_000) + 1;
 /** Give up (and say so) after this long; every Payday tx's window is long closed by then. */
 export const GIVE_UP_MS = 6 * 3_600_000;
 

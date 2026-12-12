@@ -77,10 +77,16 @@ export type Pot = {
   balance: bigint;
 };
 
-/** How far ahead a transaction's upper validity bound is set. */
-const UPPER_MS = 120_000;
+/**
+ * How far ahead a transaction's upper validity bound is set: 10 minutes from
+ * when it is built (pass `upperMs` to change it). The window starts before the
+ * wallet signs, and Preprod can go more than 2 minutes without a block: with a
+ * 2-minute window a payment expired unsent twice on 12-12 (bot runs 32 and 37).
+ * Longer only means an unclear payment takes longer to call "didn't go through".
+ */
+export const UPPER_MS = 600_000;
 /** How far back a claim's lower bound ("now") is set, so it is never in the chain's future. */
-const LOWER_SLACK_MS = 20_000;
+export const LOWER_SLACK_MS = 20_000;
 
 export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
@@ -141,7 +147,7 @@ export type PaydayInput = {
   record?: LaunchRecord;
   /** POSIX ms; defaults to Date.now. Tests may pass the devnet's clock. */
   clock?: () => number;
-  /** Upper validity bound, ms ahead of now (default 2 minutes). */
+  /** Upper validity bound, ms ahead of now (default UPPER_MS, 10 minutes). */
   upperMs?: number;
   /**
    * Build from the wallet's UTxOs exactly as it reports them. Off by default:

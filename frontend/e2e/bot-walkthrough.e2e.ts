@@ -142,8 +142,10 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     for (const b of [card.getByRole("button", { name: "Checking the network…" }), page.locator("#add-member").getByRole("button", { name: "Checking the network…" }), alexPanel.getByRole("button", { name: "Checking the network…" })]) {
       await expect(b).toBeDisabled();
     }
-    // Nothing was sent, so its time window closes and the app says it didn't go through.
-    await expect(page.getByText(/Your last payment didn't go through/)).toBeVisible({ timeout: 300_000 });
+    // Meanwhile the notice says how long it can take: the 10-minute window, its margin, two reads.
+    await expect(page.getByText(/until PayDay can tell \(this can take up to 12 minutes\)/)).toBeVisible();
+    // Nothing was sent, so its 10-minute window closes (counted from build time) and the app says it didn't go through.
+    await expect(page.getByText(/Your last payment didn't go through/)).toBeVisible({ timeout: 720_000 });
     await expect(card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled();
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(balance, { timeout: 30_000 });
     bot.bridge.holdSubmits = false;

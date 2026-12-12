@@ -499,12 +499,12 @@ test("teams chaos: someone listed before you is removed in another browser while
     await expect((await bot.myPay()).locator(".ready strong")).toHaveText("$100.00");
   });
   await bot.step("the lead removes Jordan (Alex moves up the list); Alex, on the old screen, collects $100", async () => {
-    // Remove shows once the stop (the stop tx's upper bound, 2 minutes out) is 30 s old and Jordan is owed nothing.
+    // Remove shows once the stop (the stop tx's upper bound, 10 minutes out) is 30 s old and Jordan is owed nothing.
     await expect(async () => {
       await lead.page.reload();
       await lead.connect("lead");
       await expect((await lead.manage("Jordan Lee")).getByRole("button", { name: "Remove" })).toBeVisible({ timeout: 5_000 });
-    }).toPass({ timeout: 240_000, intervals: [15_000] });
+    }).toPass({ timeout: 780_000, intervals: [30_000] });
     await (await lead.manage("Jordan Lee")).getByRole("button", { name: "Remove" }).click();
     await lead.settle(lead.page.locator("table.data"));
     await expect(lead.memberRow("Jordan Lee")).toHaveCount(0, { timeout: 30_000 });

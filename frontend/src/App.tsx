@@ -8,6 +8,7 @@ import { DEMO_ADDRESS, demoMode, launching, payday, paymentsLive, resumeUnclearS
 import { defaultPayrollId, pickerLabels } from "./lib/payrolls";
 import { MAX_FEE_BPS } from "payday-off-chain";
 import { shortAddress } from "./lib/people";
+import { UNCLEAR_MAX_MINUTES } from "./lib/watch";
 import { newestOnly, readAgain, useSync, type Outcome } from "./lib/sync";
 import { dollarTag, money, TOKENS, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, rememberAccount, type Balance, type WalletInfo } from "./lib/wallet";
@@ -236,7 +237,7 @@ export default function App() {
             <Progress
               key={pending}
               title="Checking whether the network recorded your last payment…"
-              line="It may still go through, so the money buttons stay off until PayDay can tell (usually a few minutes). Don't send it again, from here or anywhere else."
+              line={`It may still go through, so the money buttons stay off until PayDay can tell (this can take up to ${UNCLEAR_MAX_MINUTES} minutes). Don't send it again, from here or anywhere else.`}
             />
           </Notice>
         )}

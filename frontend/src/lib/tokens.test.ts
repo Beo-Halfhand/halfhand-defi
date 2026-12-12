@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { claimable, type Payee } from "payday-off-chain";
+import { claimable, UPPER_MS, type Payee } from "payday-off-chain";
 
 import { needAt, todos, type PlanPerson } from "./plan";
 import { money, moneyUp, parseMoney, plainUnitsUp, tokenByUnit, type Token } from "./tokens";
@@ -31,7 +31,7 @@ describe("moneyUp: amounts someone must add round up to the cent", () => {
     const todo = todos(plan, 0n, 50, T, (a) => moneyUp(a, USD))[0].text;
     expect(todo).toBe("Add funds: $10.44 more so everyone can collect what's ready");
     const added = parseMoney(todo.match(/\$([0-9.,]+)/)![1], USD)!;
-    for (const i of [0, 1]) expect(claimable(chain, i, added, 50, T, T + 120_000).short).toBe(false);
+    for (const i of [0, 1]) expect(claimable(chain, i, added, 50, T, T + UPPER_MS).short).toBe(false);
   });
 });
 

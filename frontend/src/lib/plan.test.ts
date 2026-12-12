@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { claimable, owed as chainOwed, protocolFee, type Payee } from "payday-off-chain";
+import { claimable, owed as chainOwed, protocolFee, UPPER_MS, type Payee } from "payday-off-chain";
 
-import { balanceLine, cardFacts, checklist, coversDays, needAt, peopleLine, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
+import { balanceLine, cardFacts, checklist, coversDays, HOLD_AHEAD_MS, needAt, peopleLine, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
 
 const DAY = 86_400_000;
 const $ = (d: number) => BigInt(d) * 1_000_000n;
@@ -111,7 +111,7 @@ describe("what the balance must hold so everyone can collect (the contract's sen
   const team = [owing($(1999.98), 1), owing($(250_000), 1), owing(740_000n, 1), owing(0n, 0), owing($(42), 2)];
   const plan = team.map((t) => t.plan);
   const chain = team.map((t) => t.chain);
-  const canCollect = (i: number, balance: bigint) => !claimable(chain, i, balance, 50, T, T + 120_000).short;
+  const canCollect = (i: number, balance: bigint) => !claimable(chain, i, balance, 50, T, T + UPPER_MS).short;
 
   it("run 05's balance ($253,346.16) is not enough for Priya, and the plan now says so", () => {
     const balance = $(253_346.16);
@@ -148,7 +148,7 @@ describe("forward numbers hold what the contract holds after a payday", () => {
   ];
   const plan: PlanPerson[] = chain.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, owed: chainOwed(p, T) }));
   const payday = T + 2 * DAY;
-  const samCan = (balance: bigint, at = payday + 60_000) => !claimable(chain, 1, balance, 50, at, at + 120_000).short;
+  const samCan = (balance: bigint, at = payday + 60_000) => !claimable(chain, 1, balance, 50, at, at + UPPER_MS).short;
 
   it("'Through the next payday' is $2,055, and with exactly that Sam collects in full one minute after payday", () => {
     const next = fundingPicks(plan, 0n, 50, T).find((p) => p.id === "next")!;
@@ -170,13 +170,19 @@ describe("forward numbers hold what the contract holds after a payday", () => {
     // Last payday in the window is day 30 (2, 9, 16, 23, 30): Sam collecting first there needs Alex's 5 weeks at 5%.
     expect(month).toBe($(5000) + protocolFee($(5000), 50) + $(5000) + protocolFee($(5000), 500));
   });
-  it("an earlier person's payday inside the claim's 2-minute upper bound is held too", () => {
-    // Alex is paid 1 minute after Sam: the contract counts Alex's new week when Sam collects at Sam's payday.
-    const late: Payee[] = [{ ...chain[0], start: chain[0].start + 60_000 }, chain[1]];
-    const p2 = late.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, owed: chainOwed(p, T) }));
-    const need = needAt(p2, 50, T, payday);
-    expect(claimable(late, 1, need, 50, payday, payday + 120_000).short).toBe(false);
-    expect(claimable(late, 1, need - 1n, 50, payday, payday + 120_000).short).toBe(true);
+  it("an earlier person's payday inside the claim's 10-minute upper bound is held too", () => {
+    // Alex is paid 1 minute, then 9 minutes, after Sam: the contract counts Alex's new week when Sam collects at Sam's payday.
+    for (const after of [60_000, 9 * 60_000]) {
+      const late: Payee[] = [{ ...chain[0], start: chain[0].start + after }, chain[1]];
+      const p2 = late.map((p) => ({ address: p.address, amount: p.amount, periodMs: p.period, start: p.start, owed: chainOwed(p, T) }));
+      const need = needAt(p2, 50, T, payday);
+      expect(claimable(late, 1, need, 50, payday, payday + UPPER_MS).short).toBe(false);
+      expect(claimable(late, 1, need - 1n, 50, payday, payday + UPPER_MS).short).toBe(true);
+    }
+  });
+  it("the hold reaches as far as a claim's window does (the clock less 20 s to the clock + 10 minutes)", () => {
+    expect(UPPER_MS).toBe(600_000);
+    expect(HOLD_AHEAD_MS).toBe(20_000 + UPPER_MS);
   });
 });
 
@@ -217,7 +223,7 @@ describe("needAt against the contract's claimable(), random teams and collect or
         const times = Array.from({ length: 6 }, () => T + Math.floor(r() * (tEnd - T + 20_000))).sort((a, b) => a - b);
         const events = [...times.map((c) => ({ c, who: Math.floor(r() * live.length) })), ...live.map((_, who) => ({ c: tEnd, who })).sort(() => r() - 0.5)];
         for (const { c, who } of events) {
-          const q = claimable(live, who, balance, 50, c, c + 120_000);
+          const q = claimable(live, who, balance, 50, c, c + UPPER_MS);
           if (q.short) throw new Error(`seed ${seed}: person ${who} short at T+${(c - T) / DAY}d (horizon T+${(tEnd - T) / DAY}d)`);
           live[who].claimed += q.amount;
           balance -= q.amount + q.fee;
@@ -269,7 +275,7 @@ describe("paydays counted, not walked", () => {
     owedBy(people, t).forEach((p, i) => {
       if (p.owed === 0n) return;
       let need = p.owed + protocolFee(p.owed, feeBps);
-      for (const q of owedBy(people.slice(0, i), t + 140_000)) need += q.owed + protocolFee(q.owed, 500);
+      for (const q of owedBy(people.slice(0, i), t + HOLD_AHEAD_MS)) need += q.owed + protocolFee(q.owed, 500);
       if (need > most) most = need;
     });
     return most;

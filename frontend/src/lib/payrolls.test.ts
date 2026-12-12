@@ -136,8 +136,8 @@ describe("paid ahead of you", () => {
   });
   it("leaves out someone stopped with nothing owed and no payday before the stop", () => {
     expect(aheadOfYou([payee("33", { end: NOW - DAY, claimed: 200n }), payee("44")], 1, NOW)).toBe(0);
-    // Stop pay's own stop: about two minutes ahead, no payday in it.
-    expect(aheadOfYou([payee("33", { end: NOW + 120_000, claimed: 200n }), payee("44")], 1, NOW)).toBe(0);
+    // Stop pay's own stop: 10 minutes ahead (the tx's upper bound), no payday in it.
+    expect(aheadOfYou([payee("33", { end: NOW + 600_000, claimed: 200n }), payee("44")], 1, NOW)).toBe(0);
   });
   it("doesn't count this wallet's own earlier place, even with a different stake part", () => {
     const me = payee("44");

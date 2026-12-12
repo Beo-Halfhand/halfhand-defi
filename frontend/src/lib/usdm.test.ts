@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { claimable, MAX_FEE_BPS, protocolFee, type Payee } from "payday-off-chain";
+import { claimable, MAX_FEE_BPS, protocolFee, UPPER_MS, type Payee } from "payday-off-chain";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { importRows } from "./csvImport";
@@ -108,9 +108,9 @@ describe("amounts follow the token's decimals (2, 6, 8, 18)", () => {
       const todo = todos(plan, 0n, 50, T, (a) => moneyUp(a, t))[0].text;
       expect(todo).toBe("Add funds: $10.44 more so everyone can collect what's ready");
       const added = parseMoney(todo.match(/\$([0-9.,]+)/)![1], t)!;
-      for (const i of [0, 1]) expect(claimable(chain, i, added, 50, T, T + 120_000).short).toBe(false);
+      for (const i of [0, 1]) expect(claimable(chain, i, added, 50, T, T + UPPER_MS).short).toBe(false);
       // One cent less than the pick, and b is short.
-      expect(claimable(chain, 1, added - u(1n), 50, T, T + 120_000).short).toBe(true);
+      expect(claimable(chain, 1, added - u(1n), 50, T, T + UPPER_MS).short).toBe(true);
     });
   }
 });

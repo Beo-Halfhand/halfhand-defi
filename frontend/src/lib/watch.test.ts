@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { decide, potRefOf, TIP_MARGIN_MS, watchUntilDecided, type Reading, type Watch } from "./watch";
+import { UPPER_MS } from "payday-off-chain";
+
+import { decide, potRefOf, TIP_MARGIN_MS, UNCLEAR_MAX_MINUTES, watchUntilDecided, type Reading, type Watch } from "./watch";
 
 const TX = "ab".repeat(32);
 const POT = "pot-unit";
@@ -20,6 +22,21 @@ describe("watch.decide: settle an unclear send only on what the chain shows", ()
   it("set up (spends no payroll): only the bound can say gone", () => {
     expect(decide(w({ potRef: null }), r({ potAt: null }))).toBe("wait");
     expect(decide(w({ potRef: null }), r({ potAt: null, tipMs: 2_000_000 }))).toBe("gone");
+  });
+});
+
+describe("a 10-minute window: can't tell yet until it closes (bot runs 32 and 37, 12-12)", () => {
+  // A payment built at T carries an upper bound of T + 10 minutes. Unseen 3 minutes in,
+  // it can still land (a 2-minute window would already be shut): keep the buttons off.
+  const T = 1_797_016_303_000;
+  const sent = w({ until: T + UPPER_MS, since: T });
+  it("unseen after 3 minutes, input unspent: wait, not gone", () => expect(decide(sent, r({ tipMs: T + 3 * 60_000 }))).toBe("wait"));
+  it("unseen just inside the window and its margin: wait", () => expect(decide(sent, r({ tipMs: T + UPPER_MS + TIP_MARGIN_MS }))).toBe("wait"));
+  it("unseen once the newest block is past the window and its margin: gone", () => expect(decide(sent, r({ tipMs: T + UPPER_MS + TIP_MARGIN_MS + 1 }))).toBe("gone"));
+  it("lands late in the window: landed", () => expect(decide(sent, r({ tx: "valid", tipMs: T + 9 * 60_000 }))).toBe("landed"));
+  it("the screen promises an answer within 12 minutes, past the window, its margin and two reads", () => {
+    expect(UNCLEAR_MAX_MINUTES).toBe(12);
+    expect(UNCLEAR_MAX_MINUTES * 60_000).toBeGreaterThan(UPPER_MS + TIP_MARGIN_MS + 2 * 10_000);
   });
 });
 
