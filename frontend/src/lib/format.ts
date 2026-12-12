@@ -2,6 +2,8 @@ export const EXPLORER = "https://preprod.cardanoscan.io";
 export const txUrl = (hash: string) => `${EXPLORER}/transaction/${hash}`;
 export const addressUrl = (addr: string) => `${EXPLORER}/address/${addr}`;
 export const FAUCET_URL = "https://docs.cardano.org/cardano-testnets/tools/faucet";
+/** Moneta's page for its test dollar (tUSDM on Preprod). Link out only: PayDay gives out no test money itself. */
+export const TUSDM_URL = "https://tusdm.moneta.global/";
 
 export function ada(lovelace: bigint | number | string): string {
   const l = BigInt(lovelace);

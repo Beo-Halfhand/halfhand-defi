@@ -337,3 +337,6 @@ input::placeholder, textarea::placeholder { color: #a7adb8; opacity: 1; font-sty
   .manage-facts { grid-template-columns: minmax(0, 1fr); }
 }
 .manage { width: 100%; }
+
+/* Get test money: its own line under the wallet row. */
+.wallet-row .test-money { flex-basis: 100%; margin: 0; }

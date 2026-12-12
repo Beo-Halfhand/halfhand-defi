@@ -3,7 +3,7 @@ import { BrowserWallet } from "@meshsdk/core";
 
 import { chainSource, providerIsPreprod } from "./lib/chain";
 import { plainError, SCRIPT_FAILED_TEXT } from "./lib/errors";
-import { FAUCET_URL } from "./lib/format";
+import { FAUCET_URL, TUSDM_URL } from "./lib/format";
 import { DEMO_ADDRESS, demoMode, launching, payday, paymentsLive, resumeUnclearSends, type Payroll } from "./lib/payday";
 import { defaultPayrollId, pickerLabels } from "./lib/payrolls";
 import { MAX_FEE_BPS } from "payday-off-chain";
@@ -261,6 +261,7 @@ export default function App() {
               <button className="btn btn-ghost btn-small" onClick={() => setConn(null)}>Disconnect</button>
               <Details rows={[["Your wallet address", conn.address]]} />
               <SwitchAccountsHelp />
+              {balance && balance.lovelace === 0n && balance.dollars === 0n && balance.usdm === 0n && <TestMoney />}
             </div>
           ) : (
             <>
@@ -290,9 +291,8 @@ export default function App() {
                   , set it to the Preprod test network, then reload this page.
                 </p>
               )}
-              <p className="muted small">
-                PayDay is in test mode: it uses free test money. <a href={FAUCET_URL} target="_blank" rel="noreferrer">Get some here</a>.
-              </p>
+              <p className="muted small">PayDay is in test mode: it uses free test money.</p>
+              <TestMoney />
             </>
           )}
           {error && <Notice tone="error">{error}</Notice>}
@@ -337,5 +337,22 @@ export default function App() {
         <span>{__PAYDAY_DEVNET__ ? "A local test chain on this machine. No real money moves." : "Test mode on the Cardano Preprod network. No real money moves."}</span>
       </footer>
     </div>
+  );
+}
+
+/** Where to get test money: links out to the official Cardano testnet faucet and Moneta. PayDay gives out none itself. */
+function TestMoney() {
+  const usdm = TOKENS.some((t) => t.id === "usdm");
+  return (
+    <p className="muted small test-money" data-testid="test-money">
+      <strong>Get test money</strong> (free, Preprod test network only):{" "}
+      <a href={FAUCET_URL} target="_blank" rel="noopener noreferrer">tADA from the Cardano testnet faucet</a> (choose Preprod)
+      {usdm && (
+        <>
+          {" "}and <a href={TUSDM_URL} target="_blank" rel="noopener noreferrer">tUSDM from Moneta</a>
+        </>
+      )}
+      .
+    </p>
   );
 }
