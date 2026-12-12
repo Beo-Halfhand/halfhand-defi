@@ -157,3 +157,35 @@ test("New payroll starts at pdUSD, whatever the open payroll pays in; an empty f
   await expect(form(page).getByTestId("will-add")).toContainText("No team members will be added now.");
   expect(errors).toEqual([]);
 });
+
+// Review M-1 (12-11): the setup notice counted the people on the chain at
+// every read, so the next Add a team member turned it red ("…lists 6 people on
+// it, not the 5 you signed for"). It's counted once, at the read that finds
+// the new payroll, and stays as it was.
+test("the set-up notice stays as it was after adding someone else", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { errors } = collectErrors(page);
+  await signedIn(page);
+  await expect(form(page).getByTestId("approver-preview")).toBeVisible({ timeout: 15_000 });
+  await form(page).getByRole("textbox", { name: /^Team name/ }).fill("Demo A");
+  await importFile(page);
+  await form(page).getByRole("button", { name: "Create payroll" }).click();
+  const created = page.getByTestId("created-notice");
+  await expect(created).toContainText("Demo A is set up. 5 people added:", { timeout: 30_000 });
+
+  const card = page.locator("#add-member");
+  await card.getByRole("textbox", { name: /^Name/ }).fill("Mo Patel");
+  await card.getByRole("textbox", { name: /^Their wallet address/ }).fill(someone(0x16));
+  await card.getByRole("textbox", { name: /^Pay each payday/ }).fill("9");
+  await card.getByRole("button", { name: /^Add / }).click();
+  await expect(card.locator(".notice-ok")).toContainText("Added.", { timeout: 30_000 });
+  await expect(page.locator("table.data tbody tr .member-name")).toHaveCount(6, { timeout: 30_000 });
+  await expect(created).toContainText("Demo A is set up. 5 people added:");
+  await expect(created.locator(".notice-error")).toHaveCount(0);
+  // Fresh reads keep coming after an action (BUG 4's follow-ups): still green after the next one.
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.waitForTimeout(1_500);
+  await expect(created.locator(".notice-error")).toHaveCount(0);
+  await expect(created).toContainText("5 people added");
+  expect(errors).toEqual([]);
+});

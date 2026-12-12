@@ -952,9 +952,13 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
 }
 
 /** After setup: how many people the payroll holds, as read back from the chain, against how many were signed for. */
-function Created({ payroll, signed }: { payroll: Payroll; signed: number }) {
-  const on = payroll.people.length;
-  const names = payroll.people.map((p) => p.name ?? shortAddress(p.address)).join(", ");
+/**
+ * After setup: how many people the payroll held at the first chain read that
+ * found it, against how many were signed for. Counted once and kept: a person
+ * added or removed afterwards is a later change, not a setup that went wrong
+ * (review M-1: the notice turned red after the next Add a team member).
+ */
+function Created({ name, signed, on, names }: { name: string; signed: number; on: number; names: string }) {
   // The form it replaces was long: bring the outcome into view.
   const ref = useRef<HTMLDivElement>(null);
   // A block body: in current Chromium scrollIntoView returns a value, and React would call it as the cleanup.
@@ -965,14 +969,14 @@ function Created({ payroll, signed }: { payroll: Payroll; signed: number }) {
     <div data-testid="created-notice" ref={ref}>
       {on !== signed ? (
         <Notice tone="error">
-          {payroll.name} is set up, but the chain lists {on} {on === 1 ? "person" : "people"} on it, not the {signed} you signed for. Check the team below and add
+          {name} is set up, but the chain lists {on} {on === 1 ? "person" : "people"} on it, not the {signed} you signed for. Check the team below and add
           anyone missing.
         </Notice>
       ) : on === 0 ? (
-        <Notice tone="ok">{payroll.name} is set up, with no team members yet. Add them below.</Notice>
+        <Notice tone="ok">{name} is set up, with no team members yet. Add them below.</Notice>
       ) : (
         <Notice tone="ok">
-          {payroll.name} is set up. {on} {on === 1 ? "person" : "people"} added: {names}.
+          {name} is set up. {on} {on === 1 ? "person" : "people"} added: {names}.
         </Notice>
       )}
     </div>
@@ -1000,13 +1004,19 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
   feeRead?: { bps: number | null; failed: boolean };
 }) {
   // The payroll this screen just set up, and how many people were signed for: its notice counts them on chain.
-  const [created, setCreated] = useState<{ id: string; people: number } | null>(null);
+  // `onChain`/`names`: what the first read that found it held, kept from then on.
+  const [created, setCreated] = useState<{ id: string; people: number; onChain?: number; names?: string } | null>(null);
   // PayDay's fee: unknown until read, and said so if the read fails (worst case, 5%, meanwhile).
   const fee: Fee = { bps: feeRead.bps ?? MAX_FEE_BPS, known: feeRead.bps !== null, failed: feeRead.failed };
   const feeBps = fee.bps;
   const runsOne = list.some((p) => p.mine);
   const settingUp = creating || !runsOne;
   const payroll = settingUp && runsOne ? null : (list.find((p) => p.id === openId) ?? null);
+  // The first read that finds the new payroll fixes what the setup notice says.
+  useEffect(() => {
+    if (payroll && created && created.id === payroll.id && created.onChain === undefined)
+      setCreated({ ...created, onChain: payroll.people.length, names: payroll.people.map((p) => p.name ?? shortAddress(p.address)).join(", ") });
+  }, [payroll, created]);
   const now = Date.now();
 
   return (
@@ -1027,7 +1037,9 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
           }}
         />
       )}
-      {payroll && created?.id === payroll.id && <Created payroll={payroll} signed={created.people} />}
+      {payroll && created?.id === payroll.id && created.onChain !== undefined && (
+        <Created name={payroll.name} signed={created.people} on={created.onChain} names={created.names ?? ""} />
+      )}
       {payroll && (
         <>
           <div className="payroll-head">
