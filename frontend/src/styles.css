@@ -224,8 +224,8 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
   .checklist ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* Tables become stacked cards on a phone: each cell labelled. */
-@media (max-width: 700px) {
+/* Tables become stacked cards on a phone or a narrow tablet (the team and history tables need ~860px as tables): each cell labelled. */
+@media (max-width: 900px) {
   .data thead { display: none; }
   .data, .data tbody, .data tr, .data td { display: block; width: 100%; }
   .data tr { border-bottom: 1px solid var(--line); padding: 10px 0; }
