@@ -68,7 +68,8 @@ const SCREENS: { id: string; url: string; wallet?: boolean; ready: (p: Page) => 
   { id: "my pay (not on a payroll)", url: "/#pay", wallet: true, ready: (p) => expect(p.getByTestId("not-on-payroll")).toBeVisible() },
 ];
 
-for (const width of [1440, 390]) {
+// 768: on 12-12 the team and history tables ran 90px and 67px off a 768px screen (tables stacked only to 700px).
+for (const width of [1440, 768, 390]) {
   for (const s of SCREENS) {
     test(`layout at ${width}: ${s.id}`, async ({ page }) => {
       await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });

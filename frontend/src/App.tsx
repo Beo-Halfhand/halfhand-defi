@@ -53,6 +53,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
+  // "Get test money" shows only when the wallet itself also says 0 ADA: a failed chain read
+  // comes back as 0/0/0 with no error (Mesh's fetchAddressUTxOs returns [] on any error).
+  const [walletEmpty, setWalletEmpty] = useState(false);
   const { pending, unsure, version, outcome, fresh } = useSync();
 
   // Your payrolls: the Payroll tab shows them, the header names your team.
@@ -112,6 +115,7 @@ export default function App() {
 
   // The header balance, read from the chain on connect and after every transaction.
   useEffect(() => {
+    setWalletEmpty(false);
     if (!conn) {
       setBalance(null);
       return;
@@ -120,7 +124,13 @@ export default function App() {
     payday
       .balance(conn.wallet)
       .catch(async () => ({ lovelace: BigInt(await conn.wallet.getLovelace()), dollars: 0n, usdm: 0n }))
-      .then((b) => live && setBalance(b))
+      .then(async (b) => {
+        if (!live) return;
+        setBalance(b);
+        if (b.lovelace !== 0n || b.dollars !== 0n || b.usdm !== 0n) return;
+        const own = await conn.wallet.getLovelace().catch(() => null);
+        if (live) setWalletEmpty(own !== null && BigInt(own) === 0n);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -261,7 +271,7 @@ export default function App() {
               <button className="btn btn-ghost btn-small" onClick={() => setConn(null)}>Disconnect</button>
               <Details rows={[["Your wallet address", conn.address]]} />
               <SwitchAccountsHelp />
-              {balance && balance.lovelace === 0n && balance.dollars === 0n && balance.usdm === 0n && <TestMoney />}
+              {walletEmpty && balance && balance.lovelace === 0n && balance.dollars === 0n && balance.usdm === 0n && <TestMoney />}
             </div>
           ) : (
             <>

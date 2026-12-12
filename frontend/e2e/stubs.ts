@@ -32,12 +32,13 @@ export async function answerServer(page: Page) {
 }
 
 // A CIP-30 wallet that answers reads and refuses to sign. Enterprise preprod address, made-up key.
-export function stubWallet() {
+// `balance` is the CBOR the wallet's getBalance answers: 1,000 ADA unless a test passes another ("00" = 0 ADA).
+export function stubWallet(balance?: string) {
   const api = {
     getNetworkId: async () => 0,
     getUtxos: async () => [],
     getCollateral: async () => [],
-    getBalance: async () => "1a3b9aca00", // 1,000 ADA
+    getBalance: async () => balance ?? "1a3b9aca00", // 1,000 ADA
     getUsedAddresses: async () => ["60" + "1f".repeat(28)], // STUB_HEX (init scripts can't see module scope)
     getUnusedAddresses: async () => [],
     getChangeAddress: async () => "60" + "1f".repeat(28),
