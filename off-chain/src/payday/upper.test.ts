@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { PaydayContract, UPPER_MS } from "./contract.js";
@@ -96,5 +98,14 @@ describe("a payment's time window closes 10 minutes after it is built (bot runs 
     const { c, until } = setup(120_000);
     await c.topUp("x", 1_000_000n, TEAM);
     expect(until()).toBe(NOW + 120_000);
+  });
+});
+
+describe("the README says what the window means for a stop (review L1, 12-12)", () => {
+  const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf-8").replace(/\s+/g, " ");
+
+  it("step 4: a stop takes effect within about the window's minutes, not 'from that moment on'", () => {
+    expect(readme).not.toContain("it stops from that moment on");
+    expect(readme).toContain(`If the team stops Alice's pay, it stops within about ${UPPER_MS / 60_000} minutes (the payment's time window).`);
   });
 });

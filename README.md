@@ -46,9 +46,9 @@ in [Run it](#run-it).
 3. Alice opens the app and collects what she has earned so far. The contract
    works out the amount: whole pay periods since her start date, times her
    pay, minus what she has already taken. She can't take more.
-4. If the team stops Alice's pay, it stops from that moment on. She keeps
-   the completed pay periods before it (a period that isn't finished isn't
-   paid), and nobody can backdate the stop.
+4. If the team stops Alice's pay, it stops within about 10 minutes (the
+   payment's time window). She keeps the completed pay periods before it (a
+   period that isn't finished isn't paid), and nobody can backdate the stop.
 5. Approvers can't withdraw pay a member has already earned: every withdrawal
    has to leave all earned, uncollected pay in the payroll (plus room for
    PayDay's highest possible fee), and stopping someone's pay never cancels
