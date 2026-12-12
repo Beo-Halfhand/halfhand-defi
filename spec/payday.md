@@ -233,7 +233,11 @@ Off-chain notes:
   person starts, and a stop takes effect, 10 minutes out; a claim holds the
   pay of people listed earlier up to 10 minutes ahead (the app's funding
   plan counts the same window, `HOLD_AHEAD_MS`); and an unclear send takes
-  up to about 12 minutes to call "didn't go through".
+  up to about 12 minutes to call "didn't go through". A bound must stay
+  inside the time the node can place ahead of its newest block (about 3k/f
+  slots: 36 hours on Preprod and mainnet, 5 minutes on the default Yaci
+  devnet, where 10 minutes is refused with `TimeTranslationPastHorizon`).
+  The app's devnet build keeps 2 minutes (frontend `lib/txWindow.ts`).
   If a send's result is unclear (the submit's outcome is unknown, or it isn't
   found in a block in time), it may still land. Until it is found, or the
   chain's tip passes that bound, or the pot it spends moves to another

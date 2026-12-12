@@ -1,5 +1,6 @@
 import { customNetwork, type BrowserWallet, type NetworkInput } from "@meshsdk/core";
 import { keyHashOf, owed, PaydayContract, type Pot } from "payday-off-chain";
+import { TX_WINDOW_MS } from "./txWindow";
 
 import { payrollActivity, worse, type ReadProblem } from "./activity";
 import { chainGet, provider } from "./chain";
@@ -116,6 +117,8 @@ function contractFor(wallet: BrowserWallet | null, leftOut?: (refs: string[]) =>
     networkId: 0,
     wallet: w,
     record,
+    // 10 minutes on Preprod; inside a devnet's short time horizon on a devnet build (lib/txWindow.ts).
+    upperMs: TX_WINDOW_MS,
     // The contract builds only from coins the network confirms (off-chain payer.ts); say which were left out.
     onUnconfirmedUtxos: (refs) => {
       console.warn(`PayDay left out ${refs.length} coin(s) your wallet lists but the network doesn't have: ${refs.join(", ")}`);

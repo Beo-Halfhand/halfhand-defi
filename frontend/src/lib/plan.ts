@@ -1,7 +1,8 @@
 // The team's view of what's coming: the next paydays, what each costs (pay
 // plus PayDay's fee), whether the payroll balance covers it, and what to do
 // next. Read-only arithmetic over the payroll as the chain holds it.
-import { LOWER_SLACK_MS, MAX_FEE_BPS, protocolFee, UPPER_MS } from "payday-off-chain";
+import { LOWER_SLACK_MS, MAX_FEE_BPS, protocolFee } from "payday-off-chain";
+import { TX_WINDOW_MS } from "./txWindow";
 
 const DAY = 86_400_000;
 
@@ -118,10 +119,11 @@ export function readyNowNeed(people: PlanPerson[], feeBps: number): bigint {
 /**
  * How far past a claim's own time the contract counts the hold on people listed
  * earlier: the transaction's upper bound plus the slack the library allows
- * (off-chain claim: from the clock less 20 s to the clock + UPPER_MS, 10 minutes).
- * A payday of theirs inside that window is already held.
+ * (off-chain claim: from the clock less 20 s to the clock + this build's window,
+ * TX_WINDOW_MS: 10 minutes on Preprod). A payday of theirs inside that window
+ * is already held.
  */
-export const HOLD_AHEAD_MS = LOWER_SLACK_MS + UPPER_MS;
+export const HOLD_AHEAD_MS = LOWER_SLACK_MS + TX_WINDOW_MS;
 
 /** Everyone's pay owed at `t` if nobody collects first: what's owed now plus each payday in (now, t]. */
 export function owedAt(people: PlanPerson[], now: number, t: number): PlanPerson[] {

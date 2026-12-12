@@ -83,6 +83,11 @@ export type Pot = {
  * wallet signs, and Preprod can go more than 2 minutes without a block: with a
  * 2-minute window a payment expired unsent twice on 12-12 (bot runs 32 and 37).
  * Longer only means an unclear payment takes longer to call "didn't go through".
+ * A bound must also stay inside the time the node can place ahead of its newest
+ * block (its horizon, about 3k/f slots): 36 hours on Preprod and mainnet, 5
+ * minutes on the default Yaci devnet (k = 100, f = 1). There, pass a shorter
+ * `upperMs` (2 minutes), or the ledger refuses the transaction with
+ * TimeTranslationPastHorizon (CollectErrors).
  */
 export const UPPER_MS = 600_000;
 /** How far back a claim's lower bound ("now") is set, so it is never in the chain's future. */
