@@ -323,7 +323,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
             </Notice>
           </div>
         )}
-        <p className="review">Review before you sign: your wallet shows the details and asks you to sign. Nothing is sent until you do.</p>
+        <p className="review">Your wallet signs each step. Nothing is sent without your wallet's approval.</p>
         <PendingImport imp={imp} touched={touched} />
         <button className="btn btn-primary" disabled={blocked}>{label("Create payroll")}</button>
       </form>

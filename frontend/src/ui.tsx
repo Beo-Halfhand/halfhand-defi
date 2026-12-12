@@ -150,11 +150,11 @@ export function useAction(doneText = "Done.") {
   return { busy, blocked, label, run, result, hasResult: mine || error !== null || tx !== null };
 }
 
-/** Lace keeps a site tied to the account that approved it. */
+/** Wallets keep a site tied to the account that approved it. Said for any wallet (hand test 12-12: it named Lace while signed in with 1AM). */
 export function SwitchAccountsHelp() {
   return (
     <p className="muted small help">
-      <strong>Help:</strong> to switch accounts, remove this site in Lace → Settings → Authorized DApps, then connect again and pick the other account.
+      <strong>Help:</strong> to switch accounts, remove this site from your wallet's connected sites, then connect again and pick the other account.
     </p>
   );
 }

@@ -73,7 +73,13 @@ test("a wallet signs in: its address in the header, its chain balance, setup pre
   const full = (await chip.getAttribute("title"))!;
   expect(full.startsWith("addr_test1v")).toBe(true);
   await expect(page.getByTestId("wallet-balance")).toContainText("1,000 ADA");
-  await expect(page.getByText("to switch accounts, remove this site in Lace → Settings → Authorized DApps").first()).toBeVisible();
+  // Wallet-neutral: the help names no one wallet (hand test 12-12, signed in with 1AM).
+  const help = page.locator(".help").first();
+  await expect(help).toHaveText("Help: to switch accounts, remove this site from your wallet's connected sites, then connect again and pick the other account.");
+  await expect(page.getByText(/Lace → Settings|Authorized DApps/)).toHaveCount(0);
+  // The set-up form says who signs, in plain words.
+  await expect(page.getByText("Your wallet signs each step. Nothing is sent without your wallet's approval.")).toBeVisible();
+  await expect(page.getByText(/shows the details and asks you to sign/)).toHaveCount(0);
 
   // Setup: the approver box starts with you, marked (you).
   await expect(page.getByRole("textbox", { name: /^Approvers/ })).toHaveValue(full);
@@ -85,6 +91,6 @@ test("a wallet signs in: its address in the header, its chain balance, setup pre
   await expect(page.getByTestId("not-on-payroll")).toContainText("This wallet isn't on a payroll yet. Ask your team to add this address:");
   await expect(page.getByTestId("not-on-payroll")).toContainText(full);
   await expect(page.getByRole("button", { name: "Copy address" })).toBeVisible();
-  await expect(page.locator("section.card").last().getByText("Lace → Settings → Authorized DApps")).toBeVisible();
+  await expect(page.locator("section.card").last().getByText("remove this site from your wallet's connected sites")).toBeVisible();
   expect(errors).toEqual([]);
 });
