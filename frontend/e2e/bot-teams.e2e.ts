@@ -155,9 +155,8 @@ test("teams walk-through: two payrolls, one from a 20-person CSV, a member on bo
     await expect(bot.memberRow("Maya Ortiz")).toContainText("$1,250.50");
   });
 
-  await bot.step("the header picker names both teams (no addresses) and switches between them", async () => {
-    const picker = page.getByTestId("payroll-picker");
-    await expect(picker.locator("option")).toHaveText(["Lakeside Café", "Northwind Studio"]);
+  await bot.step("the Your payrolls bar names both teams (no addresses) and switches between them", async () => {
+    await expect(bot.payrollNames()).toHaveText(["Lakeside Café", "Northwind Studio"]);
     await bot.pick("Northwind Studio");
     expect(await bot.tile("tile-owed")).toBe(usd(sum(owedN)));
     await expect(page.locator("table.data tbody tr .member-name")).toHaveCount(2);
@@ -417,9 +416,9 @@ test("teams chaos: double-click Create payroll on a second payroll sends one", a
     const before = bot.bridge.submits.length;
     await card.getByRole("button", { name: "Create payroll" }).dblclick();
     await bot.settle(card);
-    await expect(page.getByTestId("payroll-picker").locator("option:checked")).toHaveText("Second", { timeout: 30_000 });
+    await expect(bot.openPayroll()).toHaveAttribute("data-payroll", "Second", { timeout: 30_000 });
     expect(sent(bot, before)).toHaveLength(1);
-    await expect(page.getByTestId("payroll-picker").locator("option")).toHaveCount(2);
+    await expect(page.getByTestId("payroll-card")).toHaveCount(2);
   });
   expect(bot.consoleErrors).toEqual([]);
 });
@@ -450,7 +449,7 @@ test("teams chaos: switching payrolls in the header while a payment confirms", a
     await card.getByRole("textbox", { name: /^Amount/ }).fill("40");
     const before = bot.bridge.submits.length;
     await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
-    await expect(page.getByRole("button", { name: "Confirming on chain…" }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Confirming on chain…", exact: true }).first()).toBeVisible({ timeout: 15_000 });
     await bot.pick("North teams-chaos-switch-payroll");
     await expect(page.locator("#add-funds").getByRole("button", { name: /Confirming on chain…|Checking the network…/ })).toBeDisabled();
     await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 90_000 });
@@ -504,9 +503,9 @@ test("teams chaos: someone listed before you is removed in another browser while
     await expect(async () => {
       await lead.page.reload();
       await lead.connect("lead");
-      await expect(lead.memberRow("Jordan Lee").getByRole("button", { name: "Remove" })).toBeVisible({ timeout: 5_000 });
+      await expect((await lead.manage("Jordan Lee")).getByRole("button", { name: "Remove" })).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 240_000, intervals: [15_000] });
-    await lead.memberRow("Jordan Lee").getByRole("button", { name: "Remove" }).click();
+    await (await lead.manage("Jordan Lee")).getByRole("button", { name: "Remove" }).click();
     await lead.settle(lead.page.locator("table.data"));
     await expect(lead.memberRow("Jordan Lee")).toHaveCount(0, { timeout: 30_000 });
     const card = page.locator("section.card", { has: page.getByRole("heading", { name: "My pay" }) });

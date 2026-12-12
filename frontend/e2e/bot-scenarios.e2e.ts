@@ -145,7 +145,7 @@ for (const sc of scenarios()) {
       if (sc.collectTwice)
         await bot.step(`${m.name} tries to collect again: nothing to collect, nothing sent`, async () => {
           const before = bot.bridge.submits.length;
-          const btn = page.getByRole("button", { name: "Collect my pay" });
+          const btn = page.getByRole("button", { name: "Collect my pay", exact: true });
           await expect(btn).toBeDisabled();
           await btn.click({ force: true }).catch(() => undefined);
           await page.waitForTimeout(1500);
@@ -162,7 +162,7 @@ for (const sc of scenarios()) {
         await bot.connect(m.name);
         const card = await bot.myPay();
         await expect(card.locator(".ready strong")).toHaveText("$0.00");
-        await expect(page.getByRole("button", { name: "Collect my pay" })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Collect my pay", exact: true })).toBeDisabled();
       });
 
     await bot.step("the approver's side and the records match", async () => {

@@ -265,15 +265,6 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
 .btn-top { background: #fff; border-color: #fff; color: var(--brand); font-weight: 700; white-space: nowrap; flex: none; align-self: center; box-shadow: 0 1px 0 rgba(0,0,0,0.15); }
 .btn-top:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand-soft); }
 .btn-top:focus-visible { outline-color: #fff; }
-.team-pick {
-  width: auto; max-width: 260px; padding: 3px 30px 3px 10px; font-weight: 700; font-size: 1rem; line-height: 1.3;
-  color: #fff; background-color: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.4); border-radius: 8px; cursor: pointer;
-  appearance: none; -webkit-appearance: none; text-overflow: ellipsis;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 10px center;
-}
-.team-pick:focus { outline-color: #fff; }
-.team-pick option { color: var(--ink); background: #fff; font-weight: 400; }
 
 /* Set up: import from a spreadsheet */
 .import { margin-top: 10px; font-size: 0.95rem; }
@@ -287,7 +278,6 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
 @media (max-width: 560px) {
   .top-inner { flex-wrap: wrap; gap: 8px 12px; }
   .top-right { gap: 8px; width: 100%; justify-content: space-between; }
-  .team-pick { max-width: 190px; }
 }
 
 /* ---- hand test 12-11 ---- */
@@ -296,8 +286,6 @@ input::placeholder, textarea::placeholder { color: #a7adb8; opacity: 1; font-sty
 /* The open payroll's name, its currency, and a way to start another, in the page itself. */
 .payroll-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .payroll-head h1 { margin: 0; font-size: 1.45rem; line-height: 1.2; min-width: 0; }
-.btn-another { margin-left: auto; border-color: var(--brand); color: var(--brand); font-weight: 600; background: #fff; }
-.btn-another:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand); }
 .currency-line { margin: 0 0 10px; }
 /* "Updated just now · Refresh" under the tiles. */
 .tiles-wrap { display: flex; flex-direction: column; gap: 6px; }
@@ -313,6 +301,39 @@ input::placeholder, textarea::placeholder { color: #a7adb8; opacity: 1; font-sty
 @media (prefers-reduced-motion: reduce) {
   .progress-bar span { animation: none; left: 0; width: 100%; opacity: 0.45; }
 }
+
+/* ---- Your payrolls bar (Saturday plan A) ---- */
+.pbar { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pbar-title { margin: 0; font-size: 0.95rem; color: var(--muted); font-weight: 600; }
+.pbar-list { list-style: none; margin: 0; padding: 2px 2px 6px; display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; }
+.pbar-list > li { flex: 0 0 248px; scroll-snap-align: start; display: flex; }
+.pcard { font: inherit; color: var(--ink); text-align: left; width: 100%; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; cursor: pointer; min-width: 0; }
+.pcard:hover { border-color: #cfc8ba; }
+.pcard:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.pcard-on { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--brand-soft); }
+.pcard-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; }
+.pcard-name { min-width: 0; flex: 1 1 auto; line-height: 1.3; }
+.pcard-balance { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pcard-line { color: var(--muted); font-size: 0.85rem; }
+.pcard-flag { margin-top: 4px; }
+.pcard-new { justify-content: center; border-style: dashed; border-color: var(--brand); color: var(--brand); background: transparent; }
+.pcard-new strong { font-size: 1rem; }
+.pcard-new.pcard-on { border-style: solid; }
+
+/* ---- Manage a team member (Saturday plan B) ---- */
+.btn-manage-on { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+.manage-row > td { background: var(--soft); }
+.manage { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }
+.manage-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.manage-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 0; }
+.manage-facts dt { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+.manage-facts dd { margin: 0; overflow-wrap: anywhere; }
+.manage-facts > div:first-child { grid-column: 1 / -1; }
+.manage-actions { display: flex; flex-direction: column; gap: 8px; }
+.manage-action { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.manage-action .btn { flex: none; }
+.manage-note { margin: 0; }
 @media (max-width: 560px) {
-  .btn-another { margin-left: 0; }
+  .manage-facts { grid-template-columns: minmax(0, 1fr); }
 }
+.manage { width: 100%; }

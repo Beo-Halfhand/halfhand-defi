@@ -6,6 +6,7 @@ import { plainError, SCRIPT_FAILED_TEXT } from "./lib/errors";
 import { FAUCET_URL } from "./lib/format";
 import { DEMO_ADDRESS, demoMode, launching, payday, paymentsLive, resumeUnclearSends, type Payroll } from "./lib/payday";
 import { defaultPayrollId, pickerLabels } from "./lib/payrolls";
+import { MAX_FEE_BPS } from "payday-off-chain";
 import { shortAddress } from "./lib/people";
 import { newestOnly, readAgain, useSync, type Outcome } from "./lib/sync";
 import { dollarTag, money, TOKENS, tokenById } from "./lib/tokens";
@@ -14,6 +15,7 @@ import History from "./screens/PaymentHistory";
 import MyPayScreen from "./screens/MyPay";
 import PayrollScreen from "./screens/Payroll";
 import { Wordmark } from "./brand";
+import { PayrollBar } from "./PayrollBar";
 import { Details, Notice, Progress, SwitchAccountsHelp } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";
@@ -95,6 +97,16 @@ export default function App() {
     setTimeout(() => document.getElementById("set-up")?.scrollIntoView({ block: "start" }), 0);
   };
 
+  // PayDay's fee: unknown until read, and said so if the read fails (worst case, 5%, meanwhile). The payroll
+  // cards and the Payroll screen both use it; nothing says "needs funds" or "covered" before it is read.
+  const [feeRead, setFeeRead] = useState<{ bps: number | null; failed: boolean }>({ bps: null, failed: false });
+  useEffect(() => {
+    payday
+      .feeBps()
+      .then((bps) => setFeeRead({ bps, failed: false }))
+      .catch(() => setFeeRead({ bps: null, failed: true }));
+  }, []);
+
   // A send this browser couldn't settle (even before a reload) keeps the buttons off until the chain does.
   useEffect(() => resumeUnclearSends(), []);
 
@@ -167,27 +179,7 @@ export default function App() {
             )}
             {shownAddress && (
               <div className="team">
-                {list.length > 1 ? (
-                  <select
-                    className="team-pick"
-                    aria-label="Payroll"
-                    data-testid="payroll-picker"
-                    value={creating ? "" : (openId ?? "")}
-                    onChange={(e) => {
-                      if (!e.target.value) return;
-                      setOpenId(e.target.value);
-                      setCreating(false);
-                      go("payroll");
-                    }}
-                  >
-                    {(creating || !openId) && <option value="">{creating ? "New payroll" : "Pick a payroll"}</option>}
-                    {list.map((p, i) => (
-                      <option key={p.id} value={p.id}>{pickerLabels(list)[i]}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="team-name" data-testid="team-name">{teamName ?? (conn ? "Signed in" : "")}</span>
-                )}
+                <span className="team-name" data-testid="team-name">{creating ? "New payroll" : (teamName ?? (conn ? "Signed in" : ""))}</span>
                 <span className="addr-chip" title={shownAddress} data-testid="header-address">
                   {shortAddress(shownAddress)}
                 </span>
@@ -199,6 +191,20 @@ export default function App() {
       </header>
 
       <main className="main">
+        {list.length > 0 && (
+          <PayrollBar
+            list={list}
+            openId={openId}
+            creating={creating}
+            fee={{ bps: feeRead.bps ?? MAX_FEE_BPS, known: feeRead.bps !== null }}
+            onOpen={(id) => {
+              setOpenId(id);
+              setCreating(false);
+              go("payroll");
+            }}
+            onNew={canCreate ? startNew : undefined}
+          />
+        )}
         {chainSource === "none" && (
           <Notice tone="error">
             Setup needed: this server has no connection to the network. Put a <code>DEMETER_API_KEY</code> (or a{" "}
@@ -319,6 +325,7 @@ export default function App() {
             readAt={readAt}
             reading={reading}
             refresh={readAgain}
+            feeRead={feeRead}
           />
         )}
         {tab === "pay" && <MyPayScreen conn={conn} lovelace={balance?.lovelace ?? null} />}

@@ -138,7 +138,8 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     // Mesh waits 2 minutes for the block, then the app treats it as unclear.
     await expect(card.locator(".notice-error")).toHaveText(/The network hasn't recorded this payment yet, after two minutes\. It may still go through\./, { timeout: 180_000 });
     await expect(page.getByText(/Checking whether the network recorded your last payment/)).toBeVisible();
-    for (const b of [card.getByRole("button", { name: "Checking the network…" }), page.locator("#add-member").getByRole("button", { name: "Checking the network…" }), bot.memberRow("Alex Rivera").getByRole("button", { name: "Checking the network…" })]) {
+    const alexPanel = await bot.manage("Alex Rivera");
+    for (const b of [card.getByRole("button", { name: "Checking the network…" }), page.locator("#add-member").getByRole("button", { name: "Checking the network…" }), alexPanel.getByRole("button", { name: "Checking the network…" })]) {
       await expect(b).toBeDisabled();
     }
     // Nothing was sent, so its time window closes and the app says it didn't go through.

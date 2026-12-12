@@ -245,3 +245,38 @@ export function balanceLine(p: { people: PlanPerson[]; balance: bigint; feeBps: 
   if (!p.feeKnown) return "Fee not read yet";
   return coversDays(p.people, p.balance, p.feeBps, p.now) ? "Covers the next 30 days" : "Less than 30 days of pay";
 }
+
+/** A payroll's people as the forecasts take them. */
+export const planPeople = (p: { people: (PlanPerson & { periodMs: number })[] }): PlanPerson[] =>
+  p.people.map((x) => ({ name: x.name, address: x.address, amount: x.amount, periodMs: x.periodMs, start: x.start, end: x.end, owed: x.owed }));
+
+/** What a "Your payrolls" card says about one payroll. */
+export type CardFacts = {
+  /** The next payday, or null if none is coming. */
+  next: number | null;
+  /** People still being paid (not stopped, or stopping later). */
+  stillPaid: number;
+  /** The balance doesn't cover what's ready now or the next payday. Never said before the fee is read. */
+  needsFunds: boolean;
+  /** No one scheduled and nothing owed. */
+  nothingDue: boolean;
+};
+
+/** The facts on a payroll's card. "Needs funds" uses the same rule as the strip above the tiles. */
+export function cardFacts(people: PlanPerson[], balance: bigint, fee: { bps: number; known: boolean }, now: number): CardFacts {
+  const next = upcoming(people, balance, fee.bps, now, 1)[0];
+  const owed = people.reduce((s, p) => s + p.owed, 0n);
+  return {
+    next: next?.date ?? null,
+    stillPaid: people.filter((p) => p.end === undefined || p.end > now).length,
+    needsFunds: fee.known && (next ? !next.covered : needAt(people, fee.bps, now, now) > balance),
+    nothingDue: !next && owed === 0n,
+  };
+}
+
+/** "3 people", "1 person", "No one yet", plus how many have stopped. */
+export function peopleLine(stillPaid: number, total: number): string {
+  if (total === 0) return "No one yet";
+  const main = stillPaid === 1 ? "1 person" : `${stillPaid} people`;
+  return total > stillPaid ? `${main} (${total - stillPaid} stopped)` : main;
+}

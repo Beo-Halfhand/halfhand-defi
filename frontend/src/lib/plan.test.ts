@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { claimable, owed as chainOwed, protocolFee, type Payee } from "payday-off-chain";
 
-import { balanceLine, checklist, coversDays, needAt, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
+import { balanceLine, cardFacts, checklist, coversDays, needAt, peopleLine, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
 
 const DAY = 86_400_000;
 const $ = (d: number) => BigInt(d) * 1_000_000n;
@@ -348,5 +348,31 @@ describe("balanceLine: the Balance tile's line", () => {
   });
   it("pay stopped but still owed: still a coverage question", () => {
     expect(balanceLine({ ...base, people: [{ ...alex, end: NOW - DAY }], balance: $(10), nextPayday: false, owed: $(1000) })).toBe("Less than 30 days of pay");
+  });
+});
+
+// Saturday plan A: each "Your payrolls" card says the next payday, who is still paid, and whether it needs funds.
+describe("cardFacts / peopleLine: a Your payrolls card", () => {
+  const fee = { bps: 50, known: true };
+  const steady = { ...alex, owed: 0n, start: NOW - DAY };
+  it("covered: next payday, people, no flag", () => {
+    const f = cardFacts([steady], $(100_000), fee, NOW);
+    expect(f.next).toBeGreaterThan(NOW);
+    expect(f).toMatchObject({ stillPaid: 1, needsFunds: false, nothingDue: false });
+  });
+  it("short for the next payday, or for what's ready now: Needs funds", () => {
+    expect(cardFacts([steady], $(10), fee, NOW).needsFunds).toBe(true);
+    expect(cardFacts([{ ...alex, end: NOW - DAY }], $(10), fee, NOW).needsFunds).toBe(true); // stopped, still owed $1,000
+  });
+  it("never flags before the fee is read", () => {
+    expect(cardFacts([steady], $(10), { bps: 500, known: false }, NOW).needsFunds).toBe(false);
+  });
+  it("nobody scheduled: Nothing due, no flag", () => {
+    expect(cardFacts([], $(0), fee, NOW)).toEqual({ next: null, stillPaid: 0, needsFunds: false, nothingDue: true });
+  });
+  it("peopleLine", () => {
+    expect(peopleLine(0, 0)).toBe("No one yet");
+    expect(peopleLine(1, 1)).toBe("1 person");
+    expect(peopleLine(3, 4)).toBe("3 people (1 stopped)");
   });
 });

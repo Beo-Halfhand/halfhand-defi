@@ -14,7 +14,7 @@ async function layoutProblems(page: Page): Promise<Problem[]> {
     const doc = document.documentElement;
     if (doc.scrollWidth > window.innerWidth + 1) out.push(`page scrolls sideways: ${doc.scrollWidth} > ${window.innerWidth}`);
     const name = (el: Element) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} "${(el.textContent ?? "").trim().slice(0, 40)}"`;
-    for (const el of document.querySelectorAll<HTMLElement>(".tile, .tile-value, td, th, .btn, .chip, .badge, .strip, .card, .todo, .team, .tab")) {
+    for (const el of document.querySelectorAll<HTMLElement>(".tile, .tile-value, td, th, .btn, .chip, .badge, .strip, .card, .todo, .team, .tab, .pcard, .pbar")) {
       if (!el.getClientRects().length) continue;
       if (el.scrollWidth > el.clientWidth + 1) out.push(`overflows its box (${el.scrollWidth} > ${el.clientWidth}): ${name(el)}`);
     }
@@ -51,6 +51,14 @@ const SCREENS: { id: string; url: string; wallet?: boolean; ready: (p: Page) => 
       await p.getByRole("textbox", { name: "Paste rows" }).fill("name,wallet address,amount,how often,start date\nAlex Rivera,addr_test1qqq-typo,1200,weekly,\nSam Chen,addr_test1qqq-typo2,12x,fortnightly,");
       await p.getByRole("button", { name: "Import rows" }).click();
       await expect(p.getByText("Nothing imported.")).toBeVisible();
+    },
+  },
+  {
+    id: "payroll (example, Manage open)",
+    url: "/?demo#payroll",
+    ready: async (p) => {
+      await p.getByRole("button", { name: "Manage Alex Rivera" }).click();
+      await expect(p.getByRole("region", { name: "Manage Alex Rivera" })).toBeVisible();
     },
   },
   { id: "history (example)", url: "/?demo#history", ready: (p) => expect(p.getByText("Alex Rivera").first()).toBeVisible() },

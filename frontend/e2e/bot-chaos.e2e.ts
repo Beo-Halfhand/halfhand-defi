@@ -63,7 +63,7 @@ test("chaos: reload while a payment confirms keeps the money buttons off until i
     await card.getByRole("textbox", { name: /^Amount/ }).fill("75");
     const before = bot.bridge.submits.length;
     await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
-    await expect(page.getByRole("button", { name: "Confirming on chain…" }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Confirming on chain…", exact: true }).first()).toBeVisible({ timeout: 15_000 });
     await page.reload();
     // The wallet reconnect isn't automatic: connect again, as a person would.
     await bot.connect("approver");
@@ -92,7 +92,7 @@ test("chaos: the wallet switches accounts behind the app's back", async ({ page 
   });
   await bot.step("Stop pay while the wallet signs as Alex: refused plainly, nothing sent", async () => {
     const before = bot.bridge.submits.length;
-    await bot.memberRow("Alex Rivera").getByRole("button", { name: "Stop pay" }).click();
+    await (await bot.manage("Alex Rivera")).getByRole("button", { name: "Stop pay" }).click();
     await expect(page.locator("table.data .notice-error")).toContainText(/switched accounts/i, { timeout: 30_000 });
     expect(sent(bot, before)).toHaveLength(0);
   });
@@ -106,8 +106,8 @@ test("chaos: disconnect during a confirm", async ({ page }) => {
     await card.getByRole("textbox", { name: /^Amount/ }).fill("25");
     const before = bot.bridge.submits.length;
     await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
-    await expect(page.getByRole("button", { name: "Confirming on chain…" }).first()).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "Disconnect" }).click();
+    await expect(page.getByRole("button", { name: "Confirming on chain…", exact: true }).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
     await bot.connect("approver");
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,025.00", { timeout: 90_000 });
     await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 60_000 });

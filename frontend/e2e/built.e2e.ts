@@ -38,13 +38,13 @@ test("example data (?demo) renders on every tab, with no console errors", async 
   await answerServer(page);
   await page.goto("/?demo");
   await expectRendered(page, errors);
-  // Two example teams: the header picker names them (never an address) and switches the screen.
-  const picker = page.getByTestId("payroll-picker");
-  await expect(picker.locator("option:checked")).toHaveText("Northwind Studio");
-  await expect(picker.locator("option")).toHaveText(["Northwind Studio", "Lakeside Café"]);
+  // Two example teams: the Your payrolls bar names them (never an address) and switches the screen.
+  const cards = page.getByTestId("payroll-card");
+  await expect(cards.locator(".pcard-name")).toHaveText(["Northwind Studio", "Lakeside Café"]);
+  await expect(cards.and(page.locator('[aria-pressed="true"]'))).toHaveAttribute("data-payroll", "Northwind Studio");
   await expect(page.getByTestId("tile-balance")).toContainText("$8,676.00");
   await expect(page.getByRole("heading", { name: "Upcoming" })).toBeVisible();
-  await picker.selectOption({ label: "Lakeside Café" });
+  await cards.filter({ hasText: "Lakeside Café" }).click();
   await expect(page.getByTestId("tile-balance")).toContainText("$5,210.00");
   await expect(page.getByTestId("new-payroll")).toBeVisible();
   // My pay: Alex is on both, each with its own Collect.

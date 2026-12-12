@@ -183,7 +183,7 @@ function hue(rgb: string) {
   return (h * 60 + 360) % 360;
 }
 
-test("3. New payroll is easy to find: the header button stands out, and Start another payroll is in the page", async ({ page }) => {
+test("3. New payroll is easy to find: the header button stands out, and Start a new payroll is in the page", async ({ page }) => {
   await demo(page);
   const header = await page.locator("header.top").evaluate((el) => getComputedStyle(el).backgroundColor);
   const btn = page.getByTestId("new-payroll");
@@ -194,7 +194,8 @@ test("3. New payroll is easy to find: the header button stands out, and Start an
   expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
 
   await expect(page.getByTestId("payroll-title")).toHaveText("Northwind Studio");
-  const another = page.getByRole("button", { name: "+ Start another payroll" });
+  // In the page itself: the last card of the Your payrolls bar.
+  const another = page.getByRole("button", { name: /\+ Start a new payroll/ });
   await expect(another).toBeVisible();
   await another.click();
   await expect(page.locator("#set-up").getByRole("heading", { name: "New payroll" })).toBeVisible();
@@ -222,8 +223,7 @@ test("5. Add funds names each payroll's own currency", async ({ page }) => {
   await expect(funds.getByRole("button", { name: "Add pdUSD" })).toBeVisible();
   await expect(funds.getByTestId("pays-in")).toContainText("This payroll pays in pdUSD.");
   // The second example team pays in USDM when this build offers it.
-  const picker = page.getByTestId("payroll-picker");
-  await picker.selectOption({ label: "Lakeside Café" });
+  await page.getByTestId("payroll-card").filter({ hasText: "Lakeside Café" }).click();
   const usdm = (await funds.getByTestId("pays-in").textContent())!.match(/pays in (\S+)\./)![1];
   await expect(funds.getByRole("button", { name: `Add ${usdm}` })).toBeVisible();
   await funds.getByRole("button", { name: "start a new payroll" }).click();

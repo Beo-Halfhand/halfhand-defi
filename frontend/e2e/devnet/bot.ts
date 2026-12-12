@@ -89,9 +89,9 @@ export class Bot {
   async connect(who: string) {
     const p = this.page;
     this.wallets.use(who);
-    const disconnect = p.getByRole("button", { name: "Disconnect" });
+    const disconnect = p.getByRole("button", { name: "Disconnect", exact: true });
     if (await disconnect.count()) await disconnect.click();
-    await p.getByRole("button", { name: "Test wallet" }).click();
+    await p.getByRole("button", { name: "Test wallet", exact: true }).click();
     await expect(p.getByText("Signed in with your wallet")).toBeVisible({ timeout: 30_000 });
     const short = `${this.wallets.address(who).slice(0, 12)}…${this.wallets.address(who).slice(-4)}`;
     await expect(p.getByTestId("header-address")).toHaveText(short);
@@ -145,7 +145,7 @@ export class Bot {
     await this.settle(card);
     await expect(p.getByTestId("tile-balance")).toBeVisible({ timeout: 60_000 });
     // The payroll just created is the one open.
-    if (o.newPayroll) await expect(p.getByTestId("payroll-picker").locator("option:checked")).toHaveText(o.team, { timeout: 30_000 });
+    if (o.newPayroll) await expect(this.openPayroll()).toHaveAttribute("data-payroll", o.team, { timeout: 30_000 });
   }
 
   /** Import from a spreadsheet on the open Set up form; all rows land or the test fails with the app's own words. */
@@ -165,11 +165,25 @@ export class Bot {
     await expect(box.locator(".notice-ok")).toContainText(`Added ${c.expectAdded} team member`);
   }
 
-  /** Open a payroll from the header picker (by team name). */
+  /** A payroll's card in the Your payrolls bar, by its team name (exactly). */
+  payrollCard(team: string) {
+    return this.page.locator(`[data-testid="payroll-card"][data-payroll=${JSON.stringify(team)}]`);
+  }
+
+  /** The card of the payroll that's open. */
+  openPayroll() {
+    return this.page.locator('[data-testid="payroll-card"][aria-pressed="true"]');
+  }
+
+  /** The team names on the Your payrolls cards, in order. */
+  payrollNames() {
+    return this.page.getByTestId("payroll-card").locator(".pcard-name");
+  }
+
+  /** Open a payroll from the Your payrolls bar (by team name). */
   async pick(team: string) {
-    const picker = this.page.getByTestId("payroll-picker");
-    await picker.selectOption({ label: team });
-    await expect(picker.locator("option:checked")).toHaveText(team);
+    await this.payrollCard(team).click();
+    await expect(this.payrollCard(team)).toHaveAttribute("aria-pressed", "true");
   }
 
   async addMember(m: { name: string; wallet?: string; address?: string; amount: string; freq: Freq; start?: string }) {
@@ -204,9 +218,17 @@ export class Bot {
     return this.page.locator("table.data tr", { has: this.page.locator(".member-name", { hasText: name }) });
   }
 
+  /** Open a team member's Manage panel (if it isn't already) and return it. */
+  async manage(name: string) {
+    const panel = this.page.getByRole("region", { name: `Manage ${name}`, exact: true });
+    if (!(await panel.isVisible())) await this.page.getByRole("button", { name: `Manage ${name}`, exact: true }).click();
+    await expect(panel).toBeVisible();
+    return panel;
+  }
+
   async stopPay(name: string) {
-    const row = this.memberRow(name);
-    await row.getByRole("button", { name: "Stop pay" }).click();
+    const panel = await this.manage(name);
+    await panel.getByRole("button", { name: "Stop pay" }).click();
     await this.settle(this.page.locator("table.data"));
     await expect(this.page.locator("table.data .notice-ok").first()).toContainText(`Pay stopped for ${name}.`);
   }
@@ -253,7 +275,7 @@ export class Bot {
   async exportCsv(): Promise<string> {
     await this.tab("Payment history");
     await expect(this.page.locator("table.data tbody tr").first()).toBeVisible({ timeout: 60_000 });
-    const [dl] = await Promise.all([this.page.waitForEvent("download"), this.page.getByRole("button", { name: "Export CSV" }).click()]);
+    const [dl] = await Promise.all([this.page.waitForEvent("download"), this.page.getByRole("button", { name: "Export CSV", exact: true }).click()]);
     return readFileSync((await dl.path())!, "utf8");
   }
 }
