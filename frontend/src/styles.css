@@ -178,6 +178,9 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
 .approvers ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
 .approvers li { overflow-wrap: anywhere; }
 .approver-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.will-add { margin: 12px 0 4px; }
+.will-add-list { margin: 6px 0 0; padding-left: 18px; }
+.will-add-list li { margin: 2px 0; }
 
 /* ---- wallet card ---- */
 .wallet-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }

@@ -8,7 +8,8 @@ import type { Row } from "../lib/setupRows";
 import type { Token } from "../lib/tokens";
 import { Notice } from "../ui";
 
-export function ImportPeople({ rows, token, onImport }: { rows: Row[]; token: Token; onImport: (rows: Row[], added: number) => void }) {
+/** `onRefused(true)` while a refused import is on screen: the Set up form holds Create until it's fixed or cleared. */
+export function ImportPeople({ rows, token, onImport, onRefused }: { rows: Row[]; token: Token; onImport: (rows: Row[], added: number) => void; onRefused: (refused: boolean) => void }) {
   const [text, setText] = useState("");
   const [errors, setErrors] = useState<string[] | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -19,9 +20,11 @@ export function ImportPeople({ rows, token, onImport }: { rows: Row[]; token: To
     const r = importRows(input, token, rows);
     if (!r.ok) {
       setErrors(r.errors);
+      onRefused(true);
       return;
     }
     setErrors(null);
+    onRefused(false);
     const added = r.rows.length - rows.filter((x) => r.rows.includes(x)).length;
     onImport(r.rows, added);
     setText("");
@@ -65,6 +68,7 @@ export function ImportPeople({ rows, token, onImport }: { rows: Row[]; token: To
             if (f.size > MAX_IMPORT_BYTES) {
               setDone(null);
               setErrors(["That file is too big for a team list. Import at most 30 rows."]);
+              onRefused(true);
               return;
             }
             run(await f.text(), f.name);
@@ -79,6 +83,16 @@ export function ImportPeople({ rows, token, onImport }: { rows: Row[]; token: To
               <li key={i}>{e}</li>
             ))}
           </ul>
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={() => {
+              setErrors(null);
+              onRefused(false);
+            }}
+          >
+            Clear
+          </button>
         </Notice>
       )}
       {done && <Notice tone="ok">{done}</Notice>}

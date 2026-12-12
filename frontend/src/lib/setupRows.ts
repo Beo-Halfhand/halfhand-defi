@@ -8,7 +8,12 @@ import { walletKey } from "./payrolls";
 import { dayStart, periodMs, today, type Frequency } from "./schedule";
 import { coinName, parseMoney, type Token } from "./tokens";
 
-export type Row = { key: number; name: string; address: string; amount: string; freq: Frequency; start: string };
+/**
+ * `money`: the money a spreadsheet named after the amount ("8 pdUSD" → "pdUSD"),
+ * kept so switching the payroll's money can't quietly turn pdUSD into tUSDM.
+ * Typing a new amount drops it (withAmount).
+ */
+export type Row = { key: number; name: string; address: string; amount: string; freq: Frequency; start: string; money?: string };
 
 /** The longest name the form takes. */
 export const MAX_NAME = 60;
@@ -18,6 +23,15 @@ export const newRow = (over: Partial<Omit<Row, "key">> = {}): Row => ({ key: ++r
 
 /** A row nobody has typed in yet (an empty "+ Add a team member"). */
 export const blankRow = (r: Row) => !r.name.trim() && !r.address.trim() && !r.amount.trim();
+
+/** The row with a typed amount: whatever money its spreadsheet named no longer applies. */
+export const withAmount = (r: Row, amount: string): Row => ({ ...r, amount, money: undefined });
+
+/** The row's money doesn't match the payroll's: what to say, or null. */
+export const moneyMismatch = (r: Row, token: Token): string | null =>
+  r.money && r.money !== token.ticker
+    ? `Your spreadsheet gave this amount in ${r.money}; this payroll pays in ${token.ticker}. Type the amount in ${token.ticker}, or pick ${r.money} above.`
+    : null;
 
 /** What's wrong with each field of a row, or null. `rows` is the whole list (for the duplicate check). */
 export function rowErrors(r: Row, token: Token, rows: Row[], now = Date.now()) {
@@ -29,7 +43,7 @@ export function rowErrors(r: Row, token: Token, rows: Row[], now = Date.now()) {
       : rows.some((o) => o.key < r.key && walletKey(o.address) === walletKey(address))
         ? "This wallet is already on the list."
         : null,
-    amount: parseMoney(r.amount, token) ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : `Enter an amount in ${coinName(token)}, like 250.`,
+    amount: moneyMismatch(r, token) ?? (parseMoney(r.amount, token) ? null : token.dollars ? "Enter an amount, like 500 or 62.50." : `Enter an amount in ${coinName(token)}, like 250.`),
     start: setupStartError(r.start, now),
   };
 }

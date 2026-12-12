@@ -127,8 +127,8 @@ describe("USDM in the rest of the app", () => {
   it("a spreadsheet may name the payroll's own money, not another's", () => {
     expect(amountOf(importRows(csv("1200 USDM"), USDM, [], now))).toBe("1200");
     expect(amountOf(importRows(csv("1200 tUSDM"), USDM, [], now))).toBe("1200");
-    expect(firstError(importRows(csv("1200 pdUSD"), USDM, [], now))).toMatch(/"1200 pdUSD" isn't an amount/);
-    expect(firstError(importRows(csv("1200 USDM"), PDUSD, [], now))).toMatch(/"1200 USDM" isn't an amount/);
+    expect(firstError(importRows(csv("1200 pdUSD"), USDM, [], now))).toMatch(/"1200 pdUSD" is in pdUSD, but this payroll pays in tUSDM/);
+    expect(firstError(importRows(csv("1200 USDM"), PDUSD, [], now))).toMatch(/"1200 USDM" is in tUSDM, but this payroll pays in pdUSD/);
     expect(amountOf(importRows(csv("1200 pdUSD"), PDUSD, [], now))).toBe("1200");
   });
 

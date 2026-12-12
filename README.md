@@ -43,7 +43,10 @@ Beo Halfhand (solo).
 **Big teams:** up to 30 people per payroll, each on their own pay and
 schedule. One lead can run several payrolls (one per group or department),
 the Set up form imports a team from a spreadsheet (a .csv file or pasted
-rows), and someone on two payrolls collects from each on My pay.
+rows), and someone on two payrolls collects from each on My pay. Before you
+sign, the form lists everyone it will add; a spreadsheet that didn't import
+holds the setup until you fix it or clear it, and afterwards the payroll says
+how many people the chain shows on it.
 
 Demo on preprod pays in pdUSD, a test token we mint; mainnet pays in USDCx.
 pdUSD is a preprod test dollar with 6 decimals, like USDC. Explorers without

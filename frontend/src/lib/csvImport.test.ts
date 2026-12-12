@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { setupPeopleError } from "./backpay";
 import { dateFrom, frequencyFrom, importRows, MAX_SHOWN, shownErrors, splitCsv, templateCsv } from "./csvImport";
 import { approverAddress } from "./payrolls";
-import { newRow, type Row } from "./setupRows";
-import type { Token } from "./tokens";
+import { newRow, rowErrors, rowValid, withAmount, type Row } from "./setupRows";
+import { tokenById, type Token } from "./tokens";
 
 const USD: Token = { id: "usdcx", label: "US dollars", blurb: "", unit: "unit", decimals: 6, dollars: true, ticker: "pdUSD" };
 const ADA: Token = { id: "ada", label: "ADA", blurb: "", unit: "lovelace", decimals: 6, dollars: false, ticker: "ADA" };
@@ -70,7 +70,7 @@ describe("a good file", () => {
   it("takes the ticker after an amount when it's the payroll's own money", () => {
     expect(rowsOf(csv(HEADER, line(1, { amount: "1200 pdUSD" })))[0].amount).toBe("1200");
     expect(rowsOf(csv(HEADER, line(1, { amount: "250 ADA" })), [], ADA)[0].amount).toBe("250");
-    expect(errorsOf(csv(HEADER, line(1, { amount: "250 ADA" })), [], USD)[0]).toMatch(/^Row 2 \(Person 1\): "250 ADA" isn't an amount/);
+    expect(errorsOf(csv(HEADER, line(1, { amount: "250 ADA" })), [], USD)[0]).toBe('Row 2 (Person 1): "250 ADA" is in ADA, but this payroll pays in pdUSD. Pick ADA under "Pay people in", or change the row.');
   });
 });
 
@@ -238,4 +238,42 @@ describe("schedules and dates people write", () => {
     ["2026-02-30", null],
     ["tomorrow", null],
   ])("%s → %s", (text, want) => expect(dateFrom(text, NOW)).toBe(want));
+});
+
+// Playtest 12-11 ("Demo A"): the money picked was tUSDM, one row said "8 pdUSD",
+// the import was refused as "isn't an amount", and Create went ahead with nobody.
+describe("a row that names another money (Demo A, 12-11)", () => {
+  const PDUSD = tokenById("usdcx");
+  const USDM = tokenById("usdm");
+  const demo = csv(
+    HEADER,
+    line(1, { name: "Ana Ruiz", amount: "10" }),
+    line(2, { name: "Ben Okafor", amount: "12.50", freq: "every two weeks" }),
+    line(3, { name: "Rosa Diaz", amount: "20", freq: "monthly" }),
+    line(4, { name: "Kai Brooks", amount: "8 pdUSD", freq: "bi-weekly" }),
+    line(5, { name: "Lee Tran", amount: "15" }),
+  );
+
+  it("says which money the row names and which one the payroll pays in", () => {
+    expect(errorsOf(demo, [], USDM)).toEqual([
+      'Row 5 (Kai Brooks): "8 pdUSD" is in pdUSD, but this payroll pays in tUSDM. Pick pdUSD under "Pay people in", or change the row.',
+    ]);
+  });
+
+  it("a row keeps the money it named: switch the payroll's money and that row is no longer valid", () => {
+    const rows = rowsOf(demo, [], PDUSD);
+    expect(rows).toHaveLength(5);
+    expect(rows.every((r) => rowValid(r, PDUSD, rows, NOW))).toBe(true);
+    const kai = rows.find((r) => r.name === "Kai Brooks")!;
+    expect(kai.amount).toBe("8");
+    expect(rowErrors(kai, USDM, rows, NOW).amount).toBe("Your spreadsheet gave this amount in pdUSD; this payroll pays in tUSDM. Type the amount in tUSDM, or pick pdUSD above.");
+    // Rows that named no money follow the payroll's money.
+    expect(rows.filter((r) => r !== kai).every((r) => rowValid(r, USDM, rows, NOW))).toBe(true);
+  });
+
+  it("typing a new amount drops the spreadsheet's money", () => {
+    const kai = rowsOf(demo, [], PDUSD).find((r) => r.name === "Kai Brooks")!;
+    const typed = withAmount(kai, "9");
+    expect(rowErrors(typed, USDM, [typed], NOW).amount).toBeNull();
+  });
 });

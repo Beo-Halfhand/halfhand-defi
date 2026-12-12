@@ -10,15 +10,26 @@ import { MAX_PAYEES } from "payday-off-chain";
 import { localDate, MAX_BACK_DAYS, setupPeopleError } from "./backpay";
 import { isMainnetAddress, MAINNET_ADDRESS_TEXT } from "./format";
 import { walletKey } from "./payrolls";
-import { blankRow, MAX_NAME, newRow, rowErrors, toPerson, type Row } from "./setupRows";
+import { blankRow, MAX_NAME, moneyMismatch, newRow, rowErrors, toPerson, type Row } from "./setupRows";
 import { type Frequency } from "./schedule";
-import type { Token } from "./tokens";
+import { TOKENS, type Token } from "./tokens";
 
-/** "1200 USDM" → "1200" when USDM is this payroll's money; anything else stays (and fails as an amount). */
-function stripTicker(text: string, token: Token): string {
-  const names = (token.aliases ?? [token.ticker.toLowerCase()]).map((a) => a.replace(/[^a-z0-9]/g, "")).filter(Boolean);
+const namesOf = (t: Token) => (t.aliases ?? [t.ticker.toLowerCase()]).map((a) => a.toLowerCase().replace(/[^a-z0-9]/g, "")).filter(Boolean);
+
+/**
+ * "1200 USDM" → 1200 and the money it names. The payroll's own money is taken
+ * (and kept with the row); another money the app knows is kept too, and the
+ * row then fails with a message naming both; a word naming more than one money
+ * ("USD") names none; anything else stays and fails as an amount.
+ */
+function amountAndMoney(text: string, token: Token): { amount: string; money?: string } {
   const m = text.match(/^(.*?)\s*([a-z][a-z0-9]*)$/i);
-  return m && names.includes(m[2].toLowerCase()) ? m[1] : text;
+  if (!m) return { amount: text };
+  const word = m[2].toLowerCase();
+  const others = TOKENS.filter((t) => t.id !== token.id && namesOf(t).includes(word));
+  if (namesOf(token).includes(word)) return { amount: m[1], money: others.length ? undefined : token.ticker };
+  if (others.length === 1) return { amount: m[1], money: others[0].ticker };
+  return { amount: text };
 }
 
 export const COLUMNS_TEXT = "name, wallet address, amount, how often, start date";
@@ -195,6 +206,7 @@ export function importRows(text: string, token: Token, existing: Row[], now = Da
     );
 
   const lineOf = new Map<number, number>();
+  const amountText = new Map<number, string>();
   const fresh: Row[] = [];
   for (const rec of records) {
     const at = (c: Col) => (cols[c] === undefined ? "" : (rec.cells[cols[c]!] ?? "").trim());
@@ -209,10 +221,11 @@ export function importRows(text: string, token: Token, existing: Row[], now = Da
     const freq = frequencyFrom(freqText);
     const startText = at("start");
     const start = dateFrom(startText, now);
-    // "1200 pdUSD", "1200 USDM" or "250 ADA": the name of the payroll's own money may ride along (not another money's).
-    const amount = stripTicker(at("amount"), token);
-    const row = newRow({ name, address: at("address"), amount, freq: freq ?? "weekly", start: start ?? "" });
+    // "1200 pdUSD", "1200 USDM" or "250 ADA": the name of the payroll's own money may ride along (another money's is refused below).
+    const { amount, money } = amountAndMoney(at("amount"), token);
+    const row = newRow({ name, address: at("address"), amount, freq: freq ?? "weekly", start: start ?? "", money });
     lineOf.set(row.key, rec.line);
+    amountText.set(row.key, at("amount"));
     fresh.push(row);
     if (!freq) errors.push(freqText ? `${who}: ${quoteShort(freqText)} isn't a schedule. Write weekly, every two weeks or monthly.` : `${who}: say how often: weekly, every two weeks or monthly.`);
     if (!start) errors.push(`${who}: ${quoteShort(startText)} isn't a date. Write it like ${localDate(now)}.`);
@@ -238,7 +251,9 @@ export function importRows(text: string, token: Token, existing: Row[], now = Da
               : `${who}: ${quoteShort(a)} isn't a wallet address on the test network. It starts with addr_test1.`,
       );
     }
-    if (e.amount) errors.push(row.amount ? `${who}: ${quoteShort(row.amount)} isn't an amount. Write it like ${token.dollars ? "1200 or 62.50" : "250"}.` : `${who}: the amount is missing.`);
+    if (e.amount && moneyMismatch(row, token))
+      errors.push(`${who}: ${quoteShort(amountText.get(row.key)!)} is in ${row.money}, but this payroll pays in ${token.ticker}. Pick ${row.money} under "Pay people in", or change the row.`);
+    else if (e.amount) errors.push(row.amount ? `${who}: ${quoteShort(row.amount)} isn't an amount. Write it like ${token.dollars ? "1200 or 62.50" : "250"}.` : `${who}: the amount is missing.`);
     if (e.start && row.start) errors.push(`${who}: the start date ${row.start} is more than ${MAX_BACK_DAYS} days back. Back pay goes up to ${MAX_BACK_DAYS} days.`);
   }
   if (errors.length) return { ok: false, errors };
