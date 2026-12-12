@@ -988,7 +988,7 @@ function Created({ name, signed, on, names }: { name: string; signed: number; on
   );
 }
 
-export default function PayrollScreen({ conn, list, openId, setOpenId, creating, setCreating, loadErr, reload, canCreate = false, startNew, readAt = null, reading = false, refresh, feeRead = { bps: null, failed: false } }: {
+export default function PayrollScreen({ conn, list, openId, setOpenId, creating, setCreating, loadErr, unread = null, reload, canCreate = false, startNew, readAt = null, reading = false, refresh, feeRead = { bps: null, failed: false } }: {
   conn: Connected | null;
   list: Payroll[];
   openId: string | null;
@@ -997,6 +997,8 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
   creating: boolean;
   setCreating: (on: boolean) => void;
   loadErr: string | null;
+  /** The first read of this wallet's payrolls failed, and no read has worked since: its error (App keeps it during Read again). */
+  unread?: string | null;
   reload: () => void;
   /** This wallet may start another payroll (it runs one already): "Start another payroll" shows. */
   canCreate?: boolean;
@@ -1023,13 +1025,24 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
       setCreated({ ...created, onChain: payroll.people.length, names: payroll.people.map((p) => p.name ?? shortAddress(p.address)).join(", ") });
   }, [payroll, created]);
   const now = Date.now();
+  // The first read of this wallet's payrolls failed (review L3, 12-12): with none listed, its error stays, with Read
+  // again, and the Set up form waits, so nobody is invited to set up a payroll while theirs can't be read.
+  const holdSetUp = unread !== null && list.length === 0;
 
   return (
     <div className="stack">
       <HowItWorks />
       <Checklist conn={conn} payroll={list.find((p) => p.mine) ?? null} />
-      {loadErr && <Notice tone="error">{loadErr}</Notice>}
-      {settingUp && (
+      {loadErr && !holdSetUp && <Notice tone="error">{loadErr}</Notice>}
+      {holdSetUp && (
+        <Notice tone="error">
+          {unread}{" "}
+          <button type="button" className="btn btn-small" onClick={reload} disabled={reading}>
+            Read again
+          </button>
+        </Notice>
+      )}
+      {settingUp && !holdSetUp && (
         <SetUp
           // A fresh form each time New payroll is pressed.
           key={creating ? "new" : "first"}

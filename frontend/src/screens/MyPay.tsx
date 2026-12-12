@@ -46,7 +46,15 @@ export default function MyPayScreen({ conn, lovelace = null }: { conn: Connected
       <section className="card">
         <h2>My pay</h2>
         {loading && <p className="muted">Looking up your pay…</p>}
-        {loadErr && <Notice tone="error">{loadErr}</Notice>}
+        {/* A failed first read gets a way to read again (review L3, 12-12). */}
+        {loadErr && (
+          <Notice tone="error">
+            {loadErr}{" "}
+            <button type="button" className="btn btn-small" onClick={() => setAgain((n) => n + 1)} disabled={loading}>
+              Read again
+            </button>
+          </Notice>
+        )}
         {!loading && !loadErr && pays && conn && (
           <div data-testid="not-on-payroll">
             <p style={{ margin: "4px 0 0" }}>

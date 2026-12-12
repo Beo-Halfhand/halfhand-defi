@@ -65,6 +65,10 @@ export default function App() {
   // "New payroll": the Set up form, for a wallet that already runs one.
   const [creating, setCreating] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  // The first read of this wallet's payrolls failed and none has worked since (review L3, 12-12): its error, kept while
+  // Read again reads, so the Payroll screen holds Set up until the payrolls are read.
+  const [unread, setUnread] = useState<string | null>(null);
+  const readOkFor = useRef<Connected | null | undefined>(undefined);
   // When the payrolls were last read from the chain (the "Updated just now" line), and whether a read is out.
   const [readAt, setReadAt] = useState<number | null>(null);
   const [reading, setReading] = useState(false);
@@ -74,16 +78,23 @@ export default function App() {
     setLoadErr(null);
     const newest = reads.current.start();
     setReading(true);
+    const forConn = conn;
     payday
       .myPayrolls(conn?.wallet ?? null)
       .then((l) => {
         if (!newest()) return;
+        readOkFor.current = forConn;
+        setUnread(null);
         setReadAt(Date.now());
         setList(l);
         // Keep what's open; else the newest payroll this browser created. Never someone else's by default.
         setOpenId((prev) => (prev && l.some((p) => p.id === prev) ? prev : defaultPayrollId(l)));
       })
-      .catch((e) => newest() && setLoadErr(plainError(e)))
+      .catch((e) => {
+        if (!newest()) return;
+        setLoadErr(plainError(e));
+        if (readOkFor.current !== forConn) setUnread(plainError(e));
+      })
       .finally(() => newest() && setReading(false));
   };
   useEffect(reload, [conn, version, fresh]);
@@ -330,6 +341,7 @@ export default function App() {
             creating={creating}
             setCreating={setCreating}
             loadErr={loadErr}
+            unread={unread}
             reload={reload}
             canCreate={canCreate}
             startNew={startNew}

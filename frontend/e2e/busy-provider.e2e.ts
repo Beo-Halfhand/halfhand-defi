@@ -129,3 +129,59 @@ test("the wallet still lists the coins the last payment spent: the next payment 
   expect(ledger.submitted).toHaveLength(2);
   expect(errors).toEqual([]);
 });
+
+test("the first read of the payrolls is turned away: each screen offers Read again, and Set up stays hidden meanwhile", async ({ page }) => {
+  // Review L3 (12-12): a 429 on the first load left My pay with an error and no way to read again until a reload, and
+  // the team screen showed the error above the Set up form, inviting a second payroll while the first couldn't be read.
+  test.setTimeout(120_000);
+  const { errors } = collectErrors(page);
+  const ledger = new FakeLedger(3_000);
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });
+  const me = await wallet.getChangeAddress();
+  const potId = record.pot.policyId + "c1".repeat(32);
+  const datum: PotDatum = {
+    team: { members: [deserializeAddress(me).pubKeyHash], threshold: 1 },
+    unit: { policy: pdusd.policyId, name: pdusd.assetNameHex },
+    payees: [{ address: me, amount: 100n * DOLLAR, start: Date.now() - 8 * DAY, period: 7 * DAY, claimed: 0n, end: null }],
+  };
+  ledger.add({
+    address: record.pot.address,
+    tx_hash: "c2".repeat(32),
+    output_index: 0,
+    amount: [{ unit: "lovelace", quantity: "2198100" }, { unit: pdusd.unit, quantity: (300n * DOLLAR).toString() }, { unit: potId, quantity: "1" }],
+    inline_datum: serializeData(potDatumData(datum)),
+  });
+  ledger.add({ address: me, tx_hash: "c3".repeat(32), output_index: 0, amount: [{ unit: "lovelace", quantity: "100000000" }], inline_datum: null });
+  await ledger.serve(page);
+  await page.route("**/faucet", (r) => r.fulfill({ json: { enabled: false } }));
+  await connectableWallet(page, ledger, wallet, me);
+  await page.addInitScript((id) => localStorage.setItem("payday.payrollNames", JSON.stringify({ [id]: "First Read Payroll" })), potId);
+  // From the first load, the provider turns away every read of the payrolls (HTTP 429).
+  const POTS = `**/chain/addresses/${record.pot.address}/**`;
+  await page.route(POTS, (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ status_code: 429, error: "Project Over Limit", message: "Usage is over limit." }) }));
+
+  await page.goto("/#payroll");
+  await page.getByRole("button", { name: "Test wallet", exact: true }).click();
+  const teamErr = page.locator(".notice-error", { hasText: "The network is busy" });
+  await expect(teamErr).toContainText("The network is busy", { timeout: 30_000 });
+  await expect(teamErr.getByRole("button", { name: "Read again" })).toBeVisible();
+  await expect(page.locator("#set-up")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "My pay" }).click();
+  const payErr = page.locator(".notice-error", { hasText: "The network is busy" });
+  await expect(payErr).toContainText("The network is busy", { timeout: 30_000 });
+  await expect(page.getByTestId("not-on-payroll")).toHaveCount(0);
+
+  // The provider answers again: Read again on each screen reads them.
+  await page.unroute(POTS);
+  await payErr.getByRole("button", { name: "Read again" }).click();
+  await expect(page.locator(".ready strong")).toHaveText("$100.00", { timeout: 30_000 });
+  await expect(payErr).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Payroll" }).click();
+  await teamErr.getByRole("button", { name: "Read again" }).click();
+  await expect(page.getByTestId("payroll-title")).toHaveText("First Read Payroll", { timeout: 30_000 });
+  await expect(teamErr).toHaveCount(0);
+  expect(ledger.submitted).toHaveLength(0);
+  expect(errors.filter((e) => !/429|Too Many Requests/.test(e))).toEqual([]);
+});
