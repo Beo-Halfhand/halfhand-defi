@@ -195,7 +195,7 @@ export class Bot {
   async addFunds(amount: string) {
     const card = this.page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill(amount);
-    await card.getByRole("button", { name: "Add funds" }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
     await this.settle(card);
     await expect(card.locator(".notice-ok")).toContainText("Funds added.");
   }

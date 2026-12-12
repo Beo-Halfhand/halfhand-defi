@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { rememberAccount, sameAccount, sumBalance, walletBalance } from "./wallet";
+import { rememberAccount, sameAccount, sumBalance, walletBalance, walletChoices } from "./wallet";
 
 const PDUSD = "1862f4e4" + "00".repeat(24) + "7064555344";
 const u = (amount: [string, string][]) => ({ output: { amount: amount.map(([unit, quantity]) => ({ unit, quantity })) } });
@@ -56,5 +56,20 @@ describe("sameAccount (switching accounts in the wallet without reconnecting)", 
   });
   it("says nothing for a wallet it never saw connect", async () => {
     await expect(sameAccount(wallet({ v: "x" }))).resolves.toBeUndefined();
+  });
+});
+
+// Hand test 12-11: the sign-in card showed lace · eternl · 1AM · 1AM.
+describe("sign-in: one button per wallet", () => {
+  const w = (id: string, name: string, icon: string) => ({ id, name, icon });
+  it("a wallet under two keys (same name and icon) shows once", () => {
+    const found = [w("oneam", "1AM", "i-1am"), w("eternl", "eternl", "i-et"), w("1am", "1AM", "i-1am"), w("lace", "lace", "i-lace")];
+    expect(walletChoices(found).map((x) => x.name)).toEqual(["lace", "eternl", "1AM"]);
+  });
+  it("same name, other icon: two different wallets, both kept", () => {
+    expect(walletChoices([w("a", "Wallet", "i-1"), w("b", "Wallet", "i-2")])).toHaveLength(2);
+  });
+  it("names match whatever their case or spacing", () => {
+    expect(walletChoices([w("a", "1AM", "i"), w("b", " 1am ", "i")])).toEqual([w("a", "1AM", "i")]);
   });
 });

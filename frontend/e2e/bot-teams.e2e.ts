@@ -449,11 +449,11 @@ test("teams chaos: switching payrolls in the header while a payment confirms", a
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("40");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: "Add funds" }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
     await expect(page.getByRole("button", { name: "Confirming on chain…" }).first()).toBeVisible({ timeout: 15_000 });
     await bot.pick("North teams-chaos-switch-payroll");
     await expect(page.locator("#add-funds").getByRole("button", { name: /Confirming on chain…|Checking the network…/ })).toBeDisabled();
-    await expect(page.locator("#add-funds").getByRole("button", { name: "Add funds" })).toBeEnabled({ timeout: 90_000 });
+    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 90_000 });
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,000.00", { timeout: 30_000 });
     await bot.pick("Lake teams-chaos-switch-payroll");
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,040.00", { timeout: 30_000 });

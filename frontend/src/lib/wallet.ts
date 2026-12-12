@@ -4,20 +4,34 @@ import { chainGet } from "./chain";
 
 export type WalletInfo = { id: string; name: string; icon: string };
 
-// Wallets we've tested. Others that speak CIP-30 still show up, listed after these.
+// Lace is the wallet we've tested by hand; it is listed first. Others that speak CIP-30 still show up, after it.
 const PREFERRED = ["lace", "eternl"];
 
-export const INSTALL_LINKS = [
-  { name: "Lace", url: "https://www.lace.io/" },
-  { name: "Eternl", url: "https://eternl.io/" },
-];
+export const INSTALL_LINKS = [{ name: "Lace", url: "https://www.lace.io/" }];
+
+/**
+ * One button per wallet. Some wallets put themselves in window.cardano under
+ * two keys (1AM showed twice on the sign-in card, hand test 12-11): the same
+ * name and icon is the same wallet, so keep the first, preferring a
+ * PREFERRED id. Order: PREFERRED first, then as the browser lists them.
+ */
+export function walletChoices(found: WalletInfo[]): WalletInfo[] {
+  const rank = (w: WalletInfo) => {
+    const i = PREFERRED.indexOf(w.id);
+    return i < 0 ? 99 : i;
+  };
+  const sorted = found.map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map((x) => x.w);
+  const seen = new Set<string>();
+  return sorted.filter((w) => {
+    const k = `${w.name.trim().toLowerCase()}\u0000${w.icon}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
 
 export function installedWallets(): WalletInfo[] {
-  const list = BrowserWallet.getInstalledWallets().map((w) => ({ id: w.id, name: w.name, icon: w.icon }));
-  return list.sort((a, b) => {
-    const ia = PREFERRED.indexOf(a.id), ib = PREFERRED.indexOf(b.id);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-  });
+  return walletChoices(BrowserWallet.getInstalledWallets().map((w) => ({ id: w.id, name: w.name, icon: w.icon })));
 }
 
 export type NetworkVerdict =

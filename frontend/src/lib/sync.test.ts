@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { confirming, endWork, newestOnly, refreshAll, startWork, subscribe, syncState, unsure, until } from "./sync";
+import { afterEach, vi } from "vitest";
+
+import { confirming, endWork, FOLLOW_UP_MS, newestOnly, readAgain, refreshAll, startWork, subscribe, syncState, unsure, until } from "./sync";
 
 describe("sync: confirming, then every screen reads again", () => {
   it("confirming sets the pending tx; refreshAll clears it and bumps the version", () => {
@@ -10,7 +12,7 @@ describe("sync: confirming, then every screen reads again", () => {
     confirming("a1b2c3d4");
     expect(syncState().pending).toBe("a1b2c3d4");
     refreshAll();
-    expect(syncState()).toEqual({ pending: null, unsure: false, version: v + 1, outcome: null, working: false });
+    expect(syncState()).toEqual({ pending: null, unsure: false, version: v + 1, outcome: null, working: false, fresh: syncState().fresh });
     expect(seen).toEqual(["a1b2c3d4", null]);
     stop();
   });
@@ -84,5 +86,44 @@ describe("newestOnly: only the newest read sets the screen", () => {
     const newest = reads.start();
     reads.stop();
     expect(newest()).toBe(false);
+  });
+});
+
+// Hand test 12-11 (BUG 4): after a confirmed Add funds the Balance tile, and
+// after a collect the "Signed in" line, stayed stale until a page reload.
+describe("sync: after a recorded transaction, the payroll and the wallet are read again a few times", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("refreshAll with followUp bumps `fresh` at each follow-up time, and never the whole-history `version`", () => {
+    vi.useFakeTimers();
+    const v0 = syncState().version;
+    const f0 = syncState().fresh;
+    refreshAll(null, { followUp: true });
+    expect(syncState().version).toBe(v0 + 1);
+    let last = 0;
+    FOLLOW_UP_MS.forEach((ms, i) => {
+      vi.advanceTimersByTime(ms - last);
+      last = ms;
+      expect(syncState().fresh).toBe(f0 + i + 1);
+    });
+    vi.advanceTimersByTime(600_000);
+    expect(syncState().fresh).toBe(f0 + FOLLOW_UP_MS.length);
+    expect(syncState().version).toBe(v0 + 1);
+  });
+
+  it("a second recorded transaction restarts the follow-ups instead of stacking them", () => {
+    vi.useFakeTimers();
+    const f0 = syncState().fresh;
+    refreshAll(null, { followUp: true });
+    vi.advanceTimersByTime(FOLLOW_UP_MS[0]);
+    refreshAll(null, { followUp: true });
+    vi.advanceTimersByTime(600_000);
+    expect(syncState().fresh).toBe(f0 + 1 + FOLLOW_UP_MS.length);
+  });
+
+  it("readAgain (the Refresh line) bumps `fresh` once, now", () => {
+    const f0 = syncState().fresh;
+    readAgain();
+    expect(syncState().fresh).toBe(f0 + 1);
   });
 });

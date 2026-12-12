@@ -76,7 +76,7 @@ test("a USDM payroll: dollars at USDM's decimals, named tUSDM, and Add funds sen
   await expect(funds.locator("input")).toHaveValue("60.50");
 
   await funds.locator("input").fill("25.10");
-  await funds.getByRole("button", { name: /add funds/i }).click();
+  await funds.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
   await expect(balance.locator(".tile-value")).toHaveText("$65.10", { timeout: 30_000 });
   expect(signs()).toBe(1);
   expect(decimalReads()).toBe(1);
@@ -94,7 +94,7 @@ test("USDM's decimals changed on chain: Add funds refuses before anything is sig
   await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$40.00", { timeout: 15_000 });
   const funds = page.locator("#add-funds");
   await funds.locator("input").fill("25");
-  await funds.getByRole("button", { name: /add funds/i }).click();
+  await funds.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
   await expect(funds).toContainText(`tUSDM's issuer now lists it with ${usdm.decimals + 2} decimal places on chain; this app counts ${usdm.decimals}.`);
   expect(signs()).toBe(0);
   await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$40.00");

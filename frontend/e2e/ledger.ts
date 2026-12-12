@@ -41,6 +41,13 @@ export class FakeLedger {
   submitted: string[] = [];
   /** Paths the page asked for that nobody answers: a test fails on any. */
   missing: string[] = [];
+  /**
+   * Addresses whose provider reads trail the ledger: for this long after a
+   * transaction lands, /chain reads of the address still answer what it held
+   * before (a provider's address index catching up with the block).
+   */
+  readLag = new Map<string, number>();
+  private stale = new Map<string, { until: number; utxos: BfUtxo[] }>();
   private height = 4_500_000;
 
   constructor(private landAfterMs = 4_000) {
@@ -82,6 +89,7 @@ export class FakeLedger {
       };
     });
     setTimeout(() => {
+      for (const [addr, ms] of this.readLag) this.stale.set(addr, { until: Date.now() + ms, utxos: this.at(addr) });
       const block = (++this.height).toString(16).padStart(64, "0");
       for (const k of spent) this.utxos.delete(k);
       for (const o of outputs) this.utxos.set(`${hash}#${o.output_index}`, { ...o, block });
@@ -111,7 +119,11 @@ export class FakeLedger {
     if (path !== "utxos" && path in FIXTURES) return json(FIXTURES[path]);
 
     let m = path.match(/^addresses\/([^/]+)\/utxos(?:\/([0-9a-f]+))?$/);
-    if (m) return json(page > 1 ? [] : this.at(m[1], m[2]));
+    if (m) {
+      const st = this.stale.get(m[1]);
+      const held = st && Date.now() < st.until ? st.utxos.filter((u) => !m![2] || u.amount.some((a) => a.unit === m![2])) : this.at(m[1], m[2]);
+      return json(page > 1 ? [] : held);
+    }
     m = path.match(/^txs\/([0-9a-f]{64})$/);
     if (m && this.landed.has(m[1])) {
       const l = this.landed.get(m[1])!;

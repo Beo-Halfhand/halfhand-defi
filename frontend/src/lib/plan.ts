@@ -238,3 +238,10 @@ export function fundingPicks(people: PlanPerson[], balance: bigint, feeBps: numb
   for (const p of picks) if (p.amount > 0n && !out.some((o) => o.amount === p.amount)) out.push(p);
   return out;
 }
+
+/** The Balance tile's line: nothing to cover when nobody is scheduled and nothing is owed (hand test 12-11). */
+export function balanceLine(p: { people: PlanPerson[]; balance: bigint; feeBps: number; feeKnown: boolean; now: number; nextPayday: boolean; owed: bigint }): string {
+  if (!p.nextPayday && p.owed === 0n) return "Nothing due";
+  if (!p.feeKnown) return "Fee not read yet";
+  return coversDays(p.people, p.balance, p.feeBps, p.now) ? "Covers the next 30 days" : "Less than 30 days of pay";
+}

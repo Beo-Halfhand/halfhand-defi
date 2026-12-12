@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { claimable, owed as chainOwed, protocolFee, type Payee } from "payday-off-chain";
 
-import { checklist, coversDays, needAt, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
+import { balanceLine, checklist, coversDays, needAt, needToCollect, owedAt, paydayCount, readyNowNeed, paydaysOf, todos, upcoming, type PlanPerson, fundingPicks } from "./plan";
 
 const DAY = 86_400_000;
 const $ = (d: number) => BigInt(d) * 1_000_000n;
@@ -331,5 +331,22 @@ describe("paydays counted, not walked", () => {
     expect(month).toBeGreaterThan(0n);
     expect(covers).toBe(false);
     expect(picks.length).toBeGreaterThan(0);
+  });
+});
+
+// Hand test 12-11: "Covers the next 30 days" showed on a payroll with nobody scheduled.
+describe("balanceLine: the Balance tile's line", () => {
+  const base = { feeBps: 50, feeKnown: true, now: NOW };
+  it("nobody scheduled and nothing owed: Nothing due (even before the fee is read)", () => {
+    expect(balanceLine({ ...base, people: [], balance: $(200), nextPayday: false, owed: 0n })).toBe("Nothing due");
+    expect(balanceLine({ ...base, feeKnown: false, people: [], balance: 0n, nextPayday: false, owed: 0n })).toBe("Nothing due");
+  });
+  it("someone scheduled: covers, or not", () => {
+    const steady = { ...alex, owed: 0n, start: NOW };
+    expect(balanceLine({ ...base, people: [steady], balance: $(100_000), nextPayday: true, owed: 0n })).toBe("Covers the next 30 days");
+    expect(balanceLine({ ...base, people: [steady], balance: $(10), nextPayday: true, owed: 0n })).toBe("Less than 30 days of pay");
+  });
+  it("pay stopped but still owed: still a coverage question", () => {
+    expect(balanceLine({ ...base, people: [{ ...alex, end: NOW - DAY }], balance: $(10), nextPayday: false, owed: $(1000) })).toBe("Less than 30 days of pay");
   });
 });

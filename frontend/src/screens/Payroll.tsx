@@ -13,14 +13,14 @@ import { download, topUpReminders } from "../lib/ics";
 import { faucetStatus, getTestDollars } from "../lib/faucet";
 import { demoMode, payday, type Payroll, type Person } from "../lib/payday";
 import { displayName, rememberName, shortAddress } from "../lib/people";
-import { checklist, coversDays, fundingPicks, needAt, needToCollectAt, owedWithFee, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
+import { balanceLine, checklist, coversDays, fundingPicks, needAt, needToCollectAt, owedWithFee, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
 import { fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
 import { ImportPeople } from "./ImportPeople";
 import { refreshAll } from "../lib/sync";
 import { coinName, dollarTag, money, moneyUp, parseMoney, plainUnitsUp, TOKENS, tokenById, type Token } from "../lib/tokens";
 import { MAX_FEE_BPS } from "payday-off-chain";
-import { Avatar, Chip, Choice, Field, Notice, Tile, useAction, VerifyLink } from "../ui";
+import { Avatar, Chip, Choice, Field, Notice, Tile, UpdatedLine, useAction, VerifyLink } from "../ui";
 
 const needWallet = "Connect your wallet first.";
 const USDM = TOKENS.find((t) => t.id === "usdm");
@@ -29,6 +29,10 @@ const monthDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month:
 const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
 const planPeople = (p: Payroll): PlanPerson[] => p.people.map((x) => ({ name: x.name, address: x.address, amount: x.amount, periodMs: x.periodMs, start: x.start, end: x.end, owed: x.owed }));
 const appUrl = () => `${location.origin}${location.pathname}`;
+/** What a payroll pays in, by name ("pdUSD", "tUSDM", "ADA"), or null for a token the app doesn't know. */
+const currencyOf = (t: Token): string | null => (t.dollars ? t.ticker : t.unit === "lovelace" ? "ADA" : null);
+/** Only Monthly needs saying: weekly and every two weeks are exact (hand test 12-11: it showed under Weekly). */
+const MonthlyHint = ({ freq }: { freq: Frequency }) => (freq === "monthly" ? <span className="field-hint" data-testid="monthly-hint">Monthly pays every 30 days.</span> : null);
 
 function goTo(id: string) {
   const el = document.getElementById(id);
@@ -62,7 +66,7 @@ function HowItWorks() {
         their wallet.
       </p>
       <ol>
-        <li><strong>Your wallet is your sign-in.</strong> No email or password: Lace or Eternl asks you before anything is sent.</li>
+        <li><strong>Your wallet is your sign-in.</strong> No email or password: your wallet (we've tested Lace) asks you before anything is sent.</li>
         <li><strong>The money stays in your payroll balance, not with PayDay.</strong> It sits on Cardano, and only your approvers can add or stop people and move unearned money out.</li>
         <li><strong>Team members collect their own pay</strong> from their wallet, any time after payday. They can only collect pay they've earned.</li>
         <li><strong>What it costs: PayDay's fee is 0.5%</strong> of each payment, from the payroll balance. Each action also has a small network fee in ADA, paid by the wallet that signs it.</li>
@@ -123,7 +127,7 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
     <div className="person-row">
       <div className="row row-2">
         <Field label="Name" hint="Kept in this browser only, so you see names instead of wallet addresses." error={touched ? errors.name : null}>
-          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="Alex Rivera" maxLength={MAX_NAME} autoComplete="off" />
+          <input value={row.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Alex Rivera" maxLength={MAX_NAME} autoComplete="off" />
         </Field>
         <Field label="Their wallet address" hint="They copy it from their wallet's Receive screen." error={touched ? errors.address : null}>
           <input value={row.address} onChange={(e) => set({ address: e.target.value })} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
@@ -133,7 +137,7 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
         <Field label="Pay each payday" hint="What they get each payday. PayDay's fee comes from the balance, not their pay." error={touched ? errors.amount : null}>
           <div className="money-input">
             {token.dollars && <span aria-hidden>$</span>}
-            <input inputMode="decimal" value={row.amount} onChange={(e) => onChange(withAmount(row, e.target.value))} placeholder={token.dollars ? "1,200.00" : "250"} />
+            <input inputMode="decimal" value={row.amount} onChange={(e) => onChange(withAmount(row, e.target.value))} placeholder={token.dollars ? "e.g. 1,200" : "e.g. 250"} />
             {!token.dollars && <span aria-hidden>{coinName(token)}</span>}
           </div>
         </Field>
@@ -144,7 +148,7 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
       <div className="field">
         <span className="field-label">How often</span>
         <Choice name={`freq-${row.key}`} value={row.freq} options={FREQUENCIES.map((f) => ({ id: f.id, label: f.label }))} onChange={(freq) => set({ freq })} />
-        <span className="field-hint">Monthly pays every 30 days.</span>
+        <MonthlyHint freq={row.freq} />
       </div>
       <button type="button" className="btn btn-ghost btn-small" onClick={onRemove}>
         Remove {row.name.trim() ? row.name.trim().split(" ")[0] : "this team member"}
@@ -244,7 +248,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
         }}
       >
         <Field label="Team name" hint="Shown at the top of PayDay, like Northwind Studio. Kept in this browser." error={touched ? errors.name : null}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" maxLength={40} />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Northwind Studio" maxLength={40} />
         </Field>
         <div className="field">
           <span className="field-label">Pay people in</span>
@@ -382,9 +386,10 @@ function Tiles({ payroll, fee, now }: { payroll: Payroll; fee: Fee; now: number 
   const paid = payroll.people.reduce((s, p) => s + p.paid, 0n);
   const next = upcoming(planPeople(payroll), payroll.balance, feeBps, now, 1)[0];
   const t = payroll.token;
+  const sub = balanceLine({ people: planPeople(payroll), balance: payroll.balance, feeBps, feeKnown: fee.known, now, nextPayday: !!next, owed });
   return (
     <div className="tiles">
-      <Tile testId="tile-balance" label={dollarTag(t) ? `Balance (${dollarTag(t)})` : "Balance"} value={money(payroll.balance, t)} sub={!fee.known ? "Fee not read yet" : coversDays(planPeople(payroll), payroll.balance, feeBps, now) ? "Covers the next 30 days" : "Less than 30 days of pay"} />
+      <Tile testId="tile-balance" label={dollarTag(t) ? `Balance (${dollarTag(t)})` : "Balance"} value={money(payroll.balance, t)} sub={sub} />
       <Tile testId="tile-owed" label="Owed now" value={money(owed, t)} sub="Ready to collect" />
       <Tile testId="tile-paid" label="Paid to date" value={money(paid, t)} sub="Collected by the team" />
       <Tile testId="tile-next" label="Next payday" value={next ? dayLabel(next.date) : "None"} sub={!next ? "No one scheduled" : fee.known ? `${money(next.due, t)} due` : "Due amount after the fee is read"} />
@@ -656,7 +661,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
         }}
       >
         <Field label="Name" hint="Kept in this browser only, so you see names instead of wallet addresses." error={touched ? errors.name : null}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Nair" maxLength={60} autoComplete="off" />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Nair" maxLength={60} autoComplete="off" />
         </Field>
         <Field label="Their wallet address" hint="They copy it from their wallet's Receive screen. It starts with addr_test1." error={touched ? errors.address : null}>
           <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="addr_test1…" spellCheck={false} autoComplete="off" />
@@ -665,7 +670,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
           <Field label="Pay each payday" hint={`PayDay's ${fee.known ? `${pct(feeBps)} ` : ""}fee comes from the balance, not their pay.`} error={touched ? errors.amount : null}>
             <div className="money-input">
               {token.dollars && <span aria-hidden>$</span>}
-              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "1,200.00" : "250"} />
+              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "e.g. 1,200" : "e.g. 250"} />
               {!token.dollars && <span aria-hidden>{coinName(token)}</span>}
             </div>
           </Field>
@@ -676,7 +681,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
         <div className="field">
           <span className="field-label">How often</span>
           <Choice name="freq" value={freq} options={FREQUENCIES.map((f) => ({ id: f.id, label: f.label }))} onChange={setFreq} />
-          <span className="field-hint">Monthly pays every 30 days.</span>
+          <MonthlyHint freq={freq} />
         </div>
         {value !== null && Number.isFinite(first) && (
           <p className="review">
@@ -695,7 +700,8 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
   );
 }
 
-function AddFunds({ conn, payroll, token, fee, onChange }: { conn: Connected | null; payroll: Payroll | null; token: Token; fee: Fee; onChange: () => void }) {
+function AddFunds({ conn, payroll, token, fee, onChange, startNew }: { conn: Connected | null; payroll: Payroll | null; token: Token; fee: Fee; onChange: () => void; startNew?: () => void }) {
+  const currency = currencyOf(token);
   const feeBps = fee.bps;
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
@@ -730,6 +736,17 @@ function AddFunds({ conn, payroll, token, fee, onChange }: { conn: Connected | n
       ) : (
         <p className="muted small">Add money so your team can collect their pay.</p>
       )}
+      {payroll && currency && (
+        <p className="small currency-line" data-testid="pays-in">
+          This payroll pays in <strong>{currency}</strong>. To pay in another currency,{" "}
+          {startNew ? (
+            <button type="button" className="linkish" onClick={startNew}>start a new payroll</button>
+          ) : (
+            "start a new payroll"
+          )}
+          .
+        </p>
+      )}
       {picks.length > 0 && (
         <div className="picks" aria-label="How much to add">
           <span className="muted small">Add enough for:</span>
@@ -758,11 +775,11 @@ function AddFunds({ conn, payroll, token, fee, onChange }: { conn: Connected | n
         <Field label="Amount" hint="From your wallet into the payroll balance. Your wallet asks you to sign." error={touched ? err : null}>
           <div className="money-input">
             {token.dollars && <span aria-hidden>$</span>}
-            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1,000" />
+            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={token.dollars ? "e.g. 1,000" : "e.g. 500"} />
             {!token.dollars && <span aria-hidden>{coinName(token)}</span>}
           </div>
         </Field>
-        <button className="btn btn-primary" disabled={sending}>{label("Add funds")}</button>
+        <button className="btn btn-primary" disabled={sending}>{label(currency ? `Add ${currency}` : "Add funds")}</button>
       </form>
       {payroll && !payroll.mine && (
         <label className="confirm">
@@ -884,7 +901,7 @@ function Created({ payroll, signed }: { payroll: Payroll; signed: number }) {
   );
 }
 
-export default function PayrollScreen({ conn, list, openId, setOpenId, creating, setCreating, loadErr, reload }: {
+export default function PayrollScreen({ conn, list, openId, setOpenId, creating, setCreating, loadErr, reload, canCreate = false, startNew, readAt = null, reading = false, refresh }: {
   conn: Connected | null;
   list: Payroll[];
   openId: string | null;
@@ -894,6 +911,13 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
   setCreating: (on: boolean) => void;
   loadErr: string | null;
   reload: () => void;
+  /** This wallet may start another payroll (it runs one already): "Start another payroll" shows. */
+  canCreate?: boolean;
+  startNew?: () => void;
+  /** When the payrolls were last read from the chain, whether a read is out, and Refresh. */
+  readAt?: number | null;
+  reading?: boolean;
+  refresh?: () => void;
 }) {
   // The payroll this screen just set up, and how many people were signed for: its notice counts them on chain.
   const [created, setCreated] = useState<{ id: string; people: number } | null>(null);
@@ -934,8 +958,20 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
       {payroll && created?.id === payroll.id && <Created payroll={payroll} signed={created.people} />}
       {payroll && (
         <>
+          <div className="payroll-head">
+            <h1 data-testid="payroll-title">{payroll.mine ? payroll.name : NOT_MINE_LABEL}</h1>
+            {currencyOf(payroll.token) && <Chip tone="blue">Pays in {currencyOf(payroll.token)}</Chip>}
+            {canCreate && startNew && (
+              <button type="button" className="btn btn-small btn-another" data-testid="start-another" onClick={startNew}>
+                + Start another payroll
+              </button>
+            )}
+          </div>
           <Strip payroll={payroll} fee={fee} now={now} />
-          <Tiles payroll={payroll} fee={fee} now={now} />
+          <div className="tiles-wrap">
+            <Tiles payroll={payroll} fee={fee} now={now} />
+            {refresh && <UpdatedLine at={readAt} reading={reading} onRefresh={refresh} />}
+          </div>
           <Upcoming payroll={payroll} fee={fee} now={now} />
           <Members payroll={payroll} conn={conn} fee={fee} now={now} onChange={reload} />
         </>
@@ -943,7 +979,7 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
       {payroll && (
         <div className="grid-2">
           <AddMember conn={conn} token={payroll.token} payroll={payroll} fee={fee} onChange={reload} />
-          <AddFunds conn={conn} payroll={payroll} token={payroll.token} fee={fee} onChange={reload} />
+          <AddFunds conn={conn} payroll={payroll} token={payroll.token} fee={fee} onChange={reload} startNew={canCreate ? startNew : undefined} />
         </div>
       )}
       <TestDollars conn={conn} onGot={reload} />

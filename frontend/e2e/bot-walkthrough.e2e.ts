@@ -134,7 +134,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     bot.bridge.holdSubmits = true;
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("100");
-    await card.getByRole("button", { name: "Add funds" }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
     // Mesh waits 2 minutes for the block, then the app treats it as unclear.
     await expect(card.locator(".notice-error")).toHaveText(/The network hasn't recorded this payment yet, after two minutes\. It may still go through\./, { timeout: 180_000 });
     await expect(page.getByText(/Checking whether the network recorded your last payment/)).toBeVisible();
@@ -143,7 +143,7 @@ test("bot walk-through: Northwind Studio on a local devnet", async ({ page }) =>
     }
     // Nothing was sent, so its time window closes and the app says it didn't go through.
     await expect(page.getByText(/Your last payment didn't go through/)).toBeVisible({ timeout: 300_000 });
-    await expect(card.getByRole("button", { name: "Add funds" })).toBeEnabled();
+    await expect(card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled();
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText(balance, { timeout: 30_000 });
     bot.bridge.holdSubmits = false;
   }, "the bridge answers the submit but never passes it to the devnet");

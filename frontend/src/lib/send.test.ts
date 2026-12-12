@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
-import { refreshAll, syncState } from "./sync";
+import { FOLLOW_UP_MS, refreshAll, syncState } from "./sync";
 import { loadWatch, saveWatch, WATCH_KEY, type Reading } from "./watch";
 
 class MemStorage {
@@ -139,4 +139,25 @@ describe("send: money buttons off from before submit until the chain settles it"
     await vi.waitFor(() => expect(syncState().pending).toBeNull());
     expect(localStorage.getItem(WATCH_KEY)).toBeNull();
   });
+});
+
+// BUG 4 (hand test 12-11): one read right after "recorded" isn't enough; the payroll and the wallet are read again after.
+describe("send: a recorded transaction starts the follow-up reads; a refused one doesn't", () => {
+  it("recorded: `fresh` keeps being bumped after sendAndConfirm returns", async () => {
+    const { b } = built();
+    const { look } = chain();
+    await sendAndConfirm(b, POT, look, opts);
+    const f = syncState().fresh;
+    await new Promise((r) => setTimeout(r, FOLLOW_UP_MS[0] + 200));
+    expect(syncState().fresh).toBeGreaterThan(f);
+  }, 10_000);
+
+  it("refused by the wallet's send: no follow-ups", async () => {
+    const { b } = built({ submit: async () => Promise.reject(planError("REJECTED")) });
+    const { look } = chain();
+    await expect(sendAndConfirm(b, POT, look, opts)).rejects.toThrow();
+    const f = syncState().fresh;
+    await new Promise((r) => setTimeout(r, FOLLOW_UP_MS[0] + 200));
+    expect(syncState().fresh).toBe(f);
+  }, 10_000);
 });

@@ -33,7 +33,7 @@ test("chaos: double-click Add funds sends one payment", async ({ page }) => {
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("50");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: "Add funds" }).dblclick();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).dblclick();
     await bot.settle(card);
     expect(sent(bot, before)).toHaveLength(1);
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,050.00", { timeout: 30_000 });
@@ -62,17 +62,17 @@ test("chaos: reload while a payment confirms keeps the money buttons off until i
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("75");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: "Add funds" }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
     await expect(page.getByRole("button", { name: "Confirming on chain…" }).first()).toBeVisible({ timeout: 15_000 });
     await page.reload();
     // The wallet reconnect isn't automatic: connect again, as a person would.
     await bot.connect("approver");
     // Right after the reload the payment may still be on its way: the buttons must not invite a second one.
-    const add = page.locator("#add-funds").getByRole("button", { name: /Add funds|Confirming on chain…|Checking the network…/ });
+    const add = page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$|Confirming on chain…|Checking the network…/ });
     const balanceNow = await bot.tile("tile-balance").catch(() => "");
     if (balanceNow !== "$1,075.00") await expect(add).toBeDisabled();
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,075.00", { timeout: 90_000 });
-    await expect(page.locator("#add-funds").getByRole("button", { name: "Add funds" })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 60_000 });
     expect(sent(bot, before)).toHaveLength(1);
   });
   expect(bot.consoleErrors).toEqual([]);
@@ -85,7 +85,7 @@ test("chaos: the wallet switches accounts behind the app's back", async ({ page 
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("10");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: "Add funds" }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
     await expect(card.locator(".notice-error")).toContainText(/switched accounts/i, { timeout: 30_000 });
     expect(sent(bot, before)).toHaveLength(0);
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,000.00", { timeout: 30_000 });
@@ -105,12 +105,12 @@ test("chaos: disconnect during a confirm", async ({ page }) => {
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("25");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: "Add funds" }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
     await expect(page.getByRole("button", { name: "Confirming on chain…" }).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: "Disconnect" }).click();
     await bot.connect("approver");
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,025.00", { timeout: 90_000 });
-    await expect(page.locator("#add-funds").getByRole("button", { name: "Add funds" })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 60_000 });
     expect(sent(bot, before)).toHaveLength(1);
   });
   expect(bot.consoleErrors).toEqual([]);

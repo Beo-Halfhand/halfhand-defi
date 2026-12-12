@@ -22,9 +22,15 @@ export type SyncState = {
    * on every card and screen.
    */
   working: boolean;
+  /**
+   * Bumped to read the light things again (the open payroll, the wallet
+   * balance, My pay) without the long Payment history read: the follow-up
+   * reads after a confirmed action, and the Refresh line on the tiles.
+   */
+  fresh: number;
 };
 
-let state: SyncState = { pending: null, unsure: false, version: 0, outcome: null, working: false };
+let state: SyncState = { pending: null, unsure: false, version: 0, outcome: null, working: false, fresh: 0 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<SyncState>) => {
   state = { ...state, ...patch };
@@ -54,8 +60,33 @@ export function startWork(): boolean {
 }
 export const endWork = () => set({ working: false });
 
-/** Read everything again (and stop confirming), with how an unclear send ended, if it was one. */
-export const refreshAll = (outcome: Outcome | null = null) => set({ pending: null, unsure: false, version: state.version + 1, outcome });
+/**
+ * After a confirmed action, read the payroll and the wallet again a few more
+ * times: a provider's address index can trail the block that recorded the
+ * transaction, and one read right after it can come back with the old
+ * balance (hand test 12-11: the Balance tile and the "Signed in" line
+ * stayed stale until a page reload). Light reads only (`fresh`), never the
+ * whole Payment history.
+ */
+export const FOLLOW_UP_MS = [3_000, 10_000, 25_000, 60_000];
+let followUps: ReturnType<typeof setTimeout>[] = [];
+export function followUpReads(delays: readonly number[] = FOLLOW_UP_MS) {
+  for (const t of followUps) clearTimeout(t);
+  followUps = delays.map((ms) => setTimeout(readAgain, ms));
+}
+
+/** Read the payroll, the wallet balance and My pay again now (the Refresh line). */
+export const readAgain = () => set({ fresh: state.fresh + 1 });
+
+/**
+ * Read everything again (and stop confirming), with how an unclear send ended,
+ * if it was one. `followUp`: a transaction was just recorded, so read the
+ * light things again a few more times (FOLLOW_UP_MS).
+ */
+export function refreshAll(outcome: Outcome | null = null, { followUp = false }: { followUp?: boolean } = {}) {
+  set({ pending: null, unsure: false, version: state.version + 1, outcome });
+  if (followUp) followUpReads();
+}
 
 /**
  * Ask `check` every `everyMs` until it says yes or `forMs` runs out.

@@ -37,7 +37,7 @@ export function watchUnclear(w: Watch, look: ChainLook, opts?: Parameters<typeof
   return watchUntilDecided(w, look.read, opts).then((verdict) => {
     // Another tab may have settled it and started a new one: only clear our own.
     if (loadWatch()?.txHash === w.txHash) clearWatch();
-    refreshAll(verdict);
+    refreshAll(verdict, { followUp: verdict === "landed" });
   });
 }
 
@@ -67,7 +67,8 @@ export async function sendAndConfirm(built: Sendable, potId: string | null, look
   try {
     await until(() => look.shows(built.txHash), opts?.untilOpts);
   } finally {
-    refreshAll();
+    // Recorded: read everything now, then the payroll and the wallet a few more times.
+    refreshAll(null, { followUp: true });
   }
   return built.txHash;
 }

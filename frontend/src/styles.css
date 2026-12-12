@@ -2,7 +2,7 @@
    green = paid / funded / covered, amber = low, red = short. */
 :root {
   --bg: #f7f4ee; --card: #ffffff; --ink: #172033; --muted: #5a6474; --line: #e5e0d6; --soft: #f1ede4;
-  --brand: #143f8f; --brand-dark: #0e2f6c; --brand-ink: #ffffff; --brand-soft: #e9effa; --tail: #9bb7ee;
+  --brand: #143f8f; --brand-dark: #0e2f6c; --brand-ink: #ffffff; --brand-soft: #e9effa; --tail: #f4b942;
   --green: #17693d; --green-bg: #e5f3ea; --amber: #8a5a00; --amber-bg: #fff2d6; --red: #a8231a; --red-bg: #fdeae7;
   --info: #1f3f73; --info-bg: #e9effa;
   --radius: 14px;
@@ -262,8 +262,8 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
 .how-lead { margin: 8px 0 4px; color: var(--ink); }
 
 /* Several payrolls: the header picker and New payroll (on the blue header) */
-.btn-top { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.4); color: #fff; white-space: nowrap; flex: none; align-self: center; }
-.btn-top:hover:not(:disabled) { border-color: #fff; }
+.btn-top { background: #fff; border-color: #fff; color: var(--brand); font-weight: 700; white-space: nowrap; flex: none; align-self: center; box-shadow: 0 1px 0 rgba(0,0,0,0.15); }
+.btn-top:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand-soft); }
 .btn-top:focus-visible { outline-color: #fff; }
 .team-pick {
   width: auto; max-width: 260px; padding: 3px 30px 3px 10px; font-weight: 700; font-size: 1rem; line-height: 1.3;
@@ -288,4 +288,31 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
   .top-inner { flex-wrap: wrap; gap: 8px 12px; }
   .top-right { gap: 8px; width: 100%; justify-content: space-between; }
   .team-pick { max-width: 190px; }
+}
+
+/* ---- hand test 12-11 ---- */
+/* Placeholders are examples, not values: lighter, and each starts "e.g.". */
+input::placeholder, textarea::placeholder { color: #a7adb8; opacity: 1; font-style: italic; }
+/* The open payroll's name, its currency, and a way to start another, in the page itself. */
+.payroll-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.payroll-head h1 { margin: 0; font-size: 1.45rem; line-height: 1.2; min-width: 0; }
+.btn-another { margin-left: auto; border-color: var(--brand); color: var(--brand); font-weight: 600; background: #fff; }
+.btn-another:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand); }
+.currency-line { margin: 0 0 10px; }
+/* "Updated just now · Refresh" under the tiles. */
+.tiles-wrap { display: flex; flex-direction: column; gap: 6px; }
+.updated { margin: 0; text-align: right; }
+.updated .linkish:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+/* A transaction confirming: a moving bar, so a minute's wait never looks frozen. */
+.progress { display: flex; flex-direction: column; gap: 6px; }
+.progress-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.progress-time { font-variant-numeric: tabular-nums; font-size: 0.85rem; opacity: 0.85; white-space: nowrap; }
+.progress-bar { position: relative; height: 6px; border-radius: 999px; background: rgba(31, 63, 115, 0.15); overflow: hidden; }
+.progress-bar span { position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; border-radius: 999px; background: currentColor; animation: progress-slide 1.4s ease-in-out infinite; }
+@keyframes progress-slide { from { left: -40%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar span { animation: none; left: 0; width: 100%; opacity: 0.45; }
+}
+@media (max-width: 560px) {
+  .btn-another { margin-left: 0; }
 }

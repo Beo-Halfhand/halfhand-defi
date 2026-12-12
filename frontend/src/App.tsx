@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrowserWallet } from "@meshsdk/core";
 
 import { chainSource, providerIsPreprod } from "./lib/chain";
@@ -7,14 +7,14 @@ import { FAUCET_URL } from "./lib/format";
 import { DEMO_ADDRESS, demoMode, launching, payday, paymentsLive, resumeUnclearSends, type Payroll } from "./lib/payday";
 import { defaultPayrollId, pickerLabels } from "./lib/payrolls";
 import { shortAddress } from "./lib/people";
-import { useSync, type Outcome } from "./lib/sync";
+import { newestOnly, readAgain, useSync, type Outcome } from "./lib/sync";
 import { dollarTag, money, TOKENS, tokenById } from "./lib/tokens";
 import { checkPreprod, INSTALL_LINKS, installedWallets, rememberAccount, type Balance, type WalletInfo } from "./lib/wallet";
 import History from "./screens/PaymentHistory";
 import MyPayScreen from "./screens/MyPay";
 import PayrollScreen from "./screens/Payroll";
 import { Wordmark } from "./brand";
-import { Details, Notice, SwitchAccountsHelp } from "./ui";
+import { Details, Notice, Progress, SwitchAccountsHelp } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";
 /** How an unclear send ended, once the chain showed it. */
@@ -51,7 +51,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
-  const { pending, unsure, version, outcome } = useSync();
+  const { pending, unsure, version, outcome, fresh } = useSync();
 
   // Your payrolls: the Payroll tab shows them, the header names your team.
   const [list, setList] = useState<Payroll[]>([]);
@@ -59,18 +59,28 @@ export default function App() {
   // "New payroll": the Set up form, for a wallet that already runs one.
   const [creating, setCreating] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  // When the payrolls were last read from the chain (the "Updated just now" line), and whether a read is out.
+  const [readAt, setReadAt] = useState<number | null>(null);
+  const [reading, setReading] = useState(false);
+  // Several reads can be out at once (a confirmed action, its follow-ups, Refresh): only the newest may set the screen.
+  const reads = useRef(newestOnly());
   const reload = () => {
     setLoadErr(null);
+    const newest = reads.current.start();
+    setReading(true);
     payday
       .myPayrolls(conn?.wallet ?? null)
       .then((l) => {
+        if (!newest()) return;
+        setReadAt(Date.now());
         setList(l);
         // Keep what's open; else the newest payroll this browser created. Never someone else's by default.
         setOpenId((prev) => (prev && l.some((p) => p.id === prev) ? prev : defaultPayrollId(l)));
       })
-      .catch((e) => setLoadErr(plainError(e)));
+      .catch((e) => newest() && setLoadErr(plainError(e)))
+      .finally(() => newest() && setReading(false));
   };
-  useEffect(reload, [conn, version]);
+  useEffect(reload, [conn, version, fresh]);
   // Another wallet's payrolls are never shown under this one's choice.
   useEffect(() => setCreating(false), [conn]);
   const open = list.find((p) => p.id === openId) ?? null;
@@ -79,6 +89,11 @@ export default function App() {
   const teamName = open ? pickerLabels(list)[list.indexOf(open)] : (list.find((p) => p.mine)?.name ?? null);
   const shownAddress = conn?.address ?? (demoMode ? DEMO_ADDRESS : null);
   const canCreate = (!!conn || demoMode) && runsOne;
+  const startNew = () => {
+    setCreating(true);
+    go("payroll");
+    setTimeout(() => document.getElementById("set-up")?.scrollIntoView({ block: "start" }), 0);
+  };
 
   // A send this browser couldn't settle (even before a reload) keeps the buttons off until the chain does.
   useEffect(() => resumeUnclearSends(), []);
@@ -98,7 +113,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [conn, version]);
+  }, [conn, version, fresh]);
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -146,16 +161,7 @@ export default function App() {
           </a>
           <div className="top-right">
             {canCreate && (
-              <button
-                type="button"
-                className="btn btn-small btn-top"
-                data-testid="new-payroll"
-                onClick={() => {
-                  setCreating(true);
-                  go("payroll");
-                  setTimeout(() => document.getElementById("set-up")?.scrollIntoView({ block: "start" }), 0);
-                }}
-              >
+              <button type="button" className="btn btn-small btn-top" data-testid="new-payroll" onClick={startNew}>
                 + New payroll
               </button>
             )}
@@ -206,13 +212,16 @@ export default function App() {
         )}
         {pending && !unsure && (
           <Notice tone="info">
-            Confirming on chain… Every screen updates once the network records it, usually within a minute.
+            <Progress key={pending} title="Confirming on chain…" line="Waiting for the network, usually 20–60 s. Every screen updates once it records it." />
           </Notice>
         )}
         {pending && unsure && (
           <Notice tone="warn">
-            Checking whether the network recorded your last payment. It may still go through, so the money buttons stay off until PayDay can tell (usually a few
-            minutes). Don't send it again, from here or anywhere else.
+            <Progress
+              key={pending}
+              title="Checking whether the network recorded your last payment…"
+              line="It may still go through, so the money buttons stay off until PayDay can tell (usually a few minutes). Don't send it again, from here or anywhere else."
+            />
           </Notice>
         )}
         {!pending && outcome && <OutcomeNotice outcome={outcome} />}
@@ -252,7 +261,7 @@ export default function App() {
               <h2>Sign in with your wallet</h2>
               <p className="muted small">
                 Your wallet is your sign-in: no email, no password. First time? A wallet is a free app that holds your money and asks you
-                before anything is paid. Lace and Eternl both work.
+                before anything is paid. Tested with Lace.
               </p>
               {wallets.length > 0 ? (
                 <div className="wallet-list">
@@ -305,6 +314,11 @@ export default function App() {
             setCreating={setCreating}
             loadErr={loadErr}
             reload={reload}
+            canCreate={canCreate}
+            startNew={startNew}
+            readAt={readAt}
+            reading={reading}
+            refresh={readAgain}
           />
         )}
         {tab === "pay" && <MyPayScreen conn={conn} lovelace={balance?.lovelace ?? null} />}

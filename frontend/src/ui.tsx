@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { plainError } from "./lib/errors";
 import { short, txUrl } from "./lib/format";
@@ -9,6 +9,54 @@ export function Notice({ tone, children }: { tone: "error" | "info" | "ok" | "wa
     <div className={`notice notice-${tone}`} role={tone === "error" ? "alert" : "status"}>
       {children}
     </div>
+  );
+}
+
+/**
+ * While a transaction is confirming: a moving bar, what's happening, and how
+ * long it has been, so a wait of a minute never looks frozen (hand test 12-11).
+ * The bar is indeterminate: PayDay can't know how far along the network is.
+ */
+export function Progress({ title, line }: { title: string; line: string }) {
+  const [start] = useState(() => Date.now());
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((now - start) / 1_000));
+  return (
+    <div className="progress" data-testid="tx-progress">
+      <div className="progress-head">
+        <strong>{title}</strong>
+        <span className="progress-time" aria-hidden>{s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`}</span>
+      </div>
+      <div className="progress-bar" role="progressbar" aria-label={title} aria-busy="true">
+        <span />
+      </div>
+      <span className="small">{line}</span>
+    </div>
+  );
+}
+
+/** "Updated just now · Refresh" under the tiles: when the payroll and your wallet were last read, and a way to read them again. */
+export function UpdatedLine({ at, reading, onRefresh }: { at: number | null; reading: boolean; onRefresh: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => setNow(Date.now()), [at]);
+  const ago = at === null ? null : Math.max(0, now - at);
+  const when = ago === null ? "Not read yet" : ago < 60_000 ? "Updated just now" : ago < 3_600_000 ? `Updated ${Math.floor(ago / 60_000)} min ago` : "Updated over an hour ago";
+  return (
+    <p className="updated muted small" data-testid="updated-line">
+      <span>{reading ? "Updating…" : when}</span>
+      <span aria-hidden> · </span>
+      <button type="button" className="linkish" onClick={onRefresh} disabled={reading}>
+        Refresh
+      </button>
+    </p>
   );
 }
 
@@ -72,8 +120,19 @@ export function useAction(doneText = "Done.") {
       setBusy(false);
     }
   }
+  // This action's own transaction is confirming: show the moving bar right here, by the button pressed (the top of the page may be out of view).
+  const mine = busy && pending !== null;
   const result = (
     <>
+      {mine && (
+        <Notice tone={unsure ? "warn" : "info"}>
+          <Progress
+            key={pending}
+            title={unsure ? "Checking the network…" : "Confirming on chain…"}
+            line={unsure ? "It may still go through. Don't send it again; the buttons come back once PayDay can tell." : "Waiting for the network, usually 20–60 s."}
+          />
+        </Notice>
+      )}
       {error && <Notice tone="error">{error}</Notice>}
       {tx && (
         <Notice tone="ok">
@@ -88,7 +147,7 @@ export function useAction(doneText = "Done.") {
   const blocked = busy || pending !== null || working;
   const waiting = unsure ? "Checking the network…" : "Confirming on chain…";
   const label = (idle: string) => (busy ? (pending ? waiting : "Check your wallet…") : pending ? waiting : idle);
-  return { busy, blocked, label, run, result, hasResult: error !== null || tx !== null };
+  return { busy, blocked, label, run, result, hasResult: mine || error !== null || tx !== null };
 }
 
 /** Lace keeps a site tied to the account that approved it. */
