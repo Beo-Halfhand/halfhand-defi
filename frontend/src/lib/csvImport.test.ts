@@ -2,7 +2,7 @@ import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { setupPeopleError } from "./backpay";
-import { dateFrom, frequencyFrom, importRows, MAX_SHOWN, shownErrors, splitCsv, templateCsv } from "./csvImport";
+import { dateFrom, frequencyFrom, importRows, looksLikeRows, MAX_SHOWN, pendingRows, shownErrors, splitCsv, templateCsv } from "./csvImport";
 import { approverAddress } from "./payrolls";
 import { newRow, rowErrors, rowValid, withAmount, type Row } from "./setupRows";
 import { tokenById, type Token } from "./tokens";
@@ -275,5 +275,34 @@ describe("a row that names another money (Demo A, 12-11)", () => {
     const kai = rowsOf(demo, [], PDUSD).find((r) => r.name === "Kai Brooks")!;
     const typed = withAmount(kai, "9");
     expect(rowErrors(typed, USDM, [typed], NOW).amount).toBeNull();
+  });
+});
+
+// Hand test 12-12: rows pasted but never imported were dropped at Create. The
+// form now counts them (and holds Create), and a paste that looks like rows
+// imports on its own.
+describe("rows waiting in the paste box", () => {
+  it("counts team-member rows, not the header or blank lines", () => {
+    expect(pendingRows("")).toBe(0);
+    expect(pendingRows("  \n\t\n")).toBe(0);
+    expect(pendingRows(csv(HEADER, line(1), "", line(2), line(3)))).toBe(3);
+    expect(pendingRows(csv(line(1), line(2)))).toBe(2);
+    expect(pendingRows([HEADER, line(1)].map((l) => l.replace(/,/g, "\t")).join("\r\n") + "\r\n")).toBe(1);
+    expect(pendingRows(HEADER)).toBe(0);
+  });
+
+  it("counts junk too: anything typed is something to import or clear", () => {
+    expect(pendingRows("hello")).toBe(1);
+    expect(pendingRows('Alex,"addr_test1 never closed\nSam,x')).toBe(2); // can't be split: counts lines
+  });
+
+  it("a spreadsheet paste looks like rows; one value typed into a row doesn't", () => {
+    expect(looksLikeRows(line(1))).toBe(true);
+    expect(looksLikeRows(csv(HEADER, line(1)))).toBe(true);
+    expect(looksLikeRows("Alex\taddr_test1xyz\t1200")).toBe(true);
+    expect(looksLikeRows("Ana\nBen")).toBe(true);
+    expect(looksLikeRows(addr(1))).toBe(false);
+    expect(looksLikeRows("Alex Rivera\r\n")).toBe(false); // one spreadsheet cell
+    expect(looksLikeRows("1,200")).toBe(false);
   });
 });

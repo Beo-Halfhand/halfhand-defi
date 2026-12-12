@@ -170,6 +170,28 @@ function headerOf(cells: string[]): Partial<Record<Col, number>> | null {
   return map;
 }
 
+/**
+ * How many team-member rows a paste box holds, before anything is imported
+ * (hand test 12-12: rows pasted but never imported were dropped at Create).
+ * A header row doesn't count; text that can't be split counts its lines.
+ */
+export function pendingRows(text: string): number {
+  if (!text.trim()) return 0;
+  let records: CsvRecord[];
+  try {
+    records = splitCsv(text).filter((r) => r.cells.some((c) => c.trim()));
+  } catch {
+    return text.split(/\r\n|\n|\r/).filter((l) => l.trim()).length;
+  }
+  return records.length > 0 && headerOf(records[0].cells) ? records.length - 1 : records.length;
+}
+
+/** A paste that looks like spreadsheet rows (tabs, more than one line, or a comma/semicolon row), not one value typed into a row by hand. */
+export function looksLikeRows(pasted: string): boolean {
+  const t = pasted.trim();
+  return /[\t\r\n]/.test(t) || (t.match(/[,;]/g)?.length ?? 0) >= 2;
+}
+
 const quoteShort = (s: string) => `"${s.length > 24 ? s.slice(0, 14) + "…" + s.slice(-6) : s}"`;
 
 /**

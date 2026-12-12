@@ -16,7 +16,7 @@ import { displayName, rememberName, shortAddress } from "../lib/people";
 import { balanceLine, checklist, planPeople, coversDays, fundingPicks, needAt, needToCollectAt, owedWithFee, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
 import { fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
-import { ImportPeople } from "./ImportPeople";
+import { ImportPeople, PendingImport, useImport } from "./ImportPeople";
 import { currencyOf } from "../PayrollBar";
 import { refreshAll } from "../lib/sync";
 import { coinName, dollarTag, money, moneyUp, parseMoney, plainUnitsUp, TOKENS, tokenById, type Token } from "../lib/tokens";
@@ -157,12 +157,14 @@ function NewPersonRow({ row, rows, token, touched, onChange, onRemove }: { row: 
 }
 
 /** Who the setup puts on the payroll, listed before signing. */
-function WillAdd({ rows, people, peopleOk, token }: { rows: Row[]; people: NewPerson[]; peopleOk: boolean; token: Token }) {
+function WillAdd({ rows, people, peopleOk, waiting, token }: { rows: Row[]; people: NewPerson[]; peopleOk: boolean; waiting: boolean; token: Token }) {
   const freq = (ms: number) => (FREQUENCIES.find((f) => f.ms === ms)?.label ?? "").toLowerCase();
   return (
     <div className="will-add" data-testid="will-add">
       {!peopleOk ? (
         <p className="muted small">Fix the team members above, then this lists who will be added.</p>
+      ) : people.length === 0 && waiting ? (
+        <p className="muted small">Nobody from the pasted rows is on this list yet: import them first.</p>
       ) : people.length === 0 ? (
         <p className="muted small">No team members will be added now. You can add them once the payroll is set up.</p>
       ) : (
@@ -190,8 +192,6 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
   const [name, setName] = useState("");
   // Each new form starts at the default money (pdUSD), never the open payroll's (Demo A, 12-11).
   const [token, setToken] = useState<Token>(TOKENS[0]);
-  // A refused spreadsheet import holds Create until it's fixed or cleared (Demo A, 12-11).
-  const [importRefused, setImportRefused] = useState(false);
   // Prefilled with you: you sign the setup, so you're an approver.
   const [approvers, setApprovers] = useState(conn?.address ?? "");
   useEffect(() => {
@@ -199,6 +199,10 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
   }, [conn?.address]);
   const [touched, setTouched] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
+  // A refused spreadsheet import holds Create until it's fixed or cleared (Demo A, 12-11);
+  // so do rows pasted but not imported (hand test 12-12: they were dropped without a word).
+  const imp = useImport({ rows, token, onImport: (next) => setRows(next) });
+  const importRefused = imp.refused;
   const { blocked, label, run, result } = useAction("Payroll created.");
   let meKey: string | null = null;
   try {
@@ -216,7 +220,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
     approvers: list.length === 0 ? "Add at least one approver (you can add yourself)." : bad ? (isMainnetAddress(bad) ? MAINNET_ADDRESS_TEXT : "One of these isn't a wallet address on the test network. They start with addr_test1.") : null,
   };
   const peopleOk = rows.every((r) => rowValid(r, token, rows));
-  const valid = !errors.name && !errors.approvers && peopleOk && !importRefused;
+  const valid = !errors.name && !errors.approvers && peopleOk && !importRefused && !imp.waiting;
   const people = peopleOk ? rows.map((r) => toPerson(r, token)) : [];
   const owedNow = totalEarnedSoFar(people);
 
@@ -288,7 +292,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
           <p className="muted small" style={{ margin: 0 }}>
             Optional. Listed now, they can start up to {MAX_BACK_DAYS} days back; anyone added later starts today or later.
           </p>
-          <ImportPeople rows={rows} token={token} onImport={(next) => setRows(next)} onRefused={setImportRefused} />
+          <ImportPeople imp={imp} />
           {rows.map((r) => (
             <NewPersonRow
               key={r.key}
@@ -310,7 +314,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
             {owedNow > 0n ? "After you create the payroll, add at least this much, plus PayDay's fee, so it can be collected right away." : "Nothing is owed yet."}
           </p>
         )}
-        <WillAdd rows={rows} people={people} peopleOk={peopleOk} token={token} />
+        <WillAdd rows={rows} people={people} peopleOk={peopleOk} waiting={imp.waiting} token={token} />
         {touched && importRefused && (
           <div data-testid="import-held">
             <Notice tone="error">
@@ -320,6 +324,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
           </div>
         )}
         <p className="review">Review before you sign: your wallet shows the details and asks you to sign. Nothing is sent until you do.</p>
+        <PendingImport imp={imp} touched={touched} />
         <button className="btn btn-primary" disabled={blocked}>{label("Create payroll")}</button>
       </form>
       {result}
