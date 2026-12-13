@@ -1042,18 +1042,21 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
           </button>
         </Notice>
       )}
-      {settingUp && !holdSetUp && (
-        <SetUp
-          // A fresh form each time New payroll is pressed.
-          key={creating ? "new" : "first"}
-          conn={conn}
-          onCancel={runsOne ? () => setCreating(false) : undefined}
-          onCreated={(id, people) => {
-            setCreated({ id, people });
-            setOpenId(id);
-            reload();
-          }}
-        />
+      {settingUp && (
+        // Hidden while held, never unmounted: what was typed (or imported) survives the failed read and Read again (M5 review M1, 12-12).
+        <div hidden={holdSetUp}>
+          <SetUp
+            // A fresh form each time New payroll is pressed.
+            key={creating ? "new" : "first"}
+            conn={conn}
+            onCancel={runsOne ? () => setCreating(false) : undefined}
+            onCreated={(id, people) => {
+              setCreated({ id, people });
+              setOpenId(id);
+              reload();
+            }}
+          />
+        </div>
       )}
       {payroll && created?.id === payroll.id && created.onChain !== undefined && (
         <Created name={payroll.name} signed={created.people} on={created.onChain} names={created.names ?? ""} />

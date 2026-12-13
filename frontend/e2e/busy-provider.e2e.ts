@@ -165,7 +165,7 @@ test("the first read of the payrolls is turned away: each screen offers Read aga
   const teamErr = page.locator(".notice-error", { hasText: "The network is busy" });
   await expect(teamErr).toContainText("The network is busy", { timeout: 30_000 });
   await expect(teamErr.getByRole("button", { name: "Read again" })).toBeVisible();
-  await expect(page.locator("#set-up")).toHaveCount(0);
+  await expect(page.locator("#set-up")).toBeHidden();
 
   await page.getByRole("tab", { name: "My pay" }).click();
   const payErr = page.locator(".notice-error", { hasText: "The network is busy" });
@@ -182,6 +182,39 @@ test("the first read of the payrolls is turned away: each screen offers Read aga
   await teamErr.getByRole("button", { name: "Read again" }).click();
   await expect(page.getByTestId("payroll-title")).toHaveText("First Read Payroll", { timeout: 30_000 });
   await expect(teamErr).toHaveCount(0);
+  expect(ledger.submitted).toHaveLength(0);
+  expect(errors.filter((e) => !/429|Too Many Requests/.test(e))).toEqual([]);
+});
+
+test("a Set up form filled in before signing in survives a turned-away first read and Read again (review P-L3a)", async ({ page }) => {
+  // M5 delta review M1 (12-12): while the first read was turned away the Set up form was unmounted, so what was typed
+  // before signing in was gone when Read again brought the form back. It is now hidden, not unmounted.
+  test.setTimeout(90_000);
+  const { errors } = collectErrors(page);
+  const ledger = new FakeLedger(1_000);
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });
+  const me = await wallet.getChangeAddress();
+  ledger.add({ address: me, tx_hash: "d3".repeat(32), output_index: 0, amount: [{ unit: "lovelace", quantity: "100000000" }], inline_datum: null });
+  await ledger.serve(page);
+  await page.route("**/faucet", (r) => r.fulfill({ json: { enabled: false } }));
+  await connectableWallet(page, ledger, wallet, me);
+  const POTS = `**/chain/addresses/${record.pot.address}/**`;
+  const form = page.locator("#set-up");
+  const teamName = form.getByRole("textbox", { name: /^Team name/ });
+
+  await page.goto("/#payroll");
+  await teamName.fill("Fernway Studio");
+  await page.route(POTS, (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ status_code: 429, error: "Project Over Limit", message: "Usage is over limit." }) }));
+  await page.getByRole("button", { name: "Test wallet", exact: true }).click();
+  const err = page.locator(".notice-error", { hasText: "The network is busy" });
+  await expect(err).toBeVisible({ timeout: 30_000 });
+  await expect(form).toBeHidden();
+
+  await page.unroute(POTS);
+  await err.getByRole("button", { name: "Read again" }).click();
+  await expect(form).toBeVisible({ timeout: 30_000 });
+  await expect(teamName).toHaveValue("Fernway Studio");
+  await expect(err).toHaveCount(0);
   expect(ledger.submitted).toHaveLength(0);
   expect(errors.filter((e) => !/429|Too Many Requests/.test(e))).toEqual([]);
 });
