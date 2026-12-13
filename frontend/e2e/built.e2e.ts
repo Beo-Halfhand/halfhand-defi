@@ -25,6 +25,9 @@ test("front door renders and every tab opens, with no console errors", async ({ 
   await expectRendered(page, errors);
   await expect(page.getByRole("heading", { name: "Sign in with your wallet" })).toBeVisible();
   await expect(page.getByText("Your wallet is your sign-in").first()).toBeVisible();
+  // Both wallets we tested by hand are named, in the sign-in card and in How PayDay works.
+  await expect(page.locator(".wallet-card")).toContainText("before anything is paid. Tested with Lace and 1AM.");
+  await expect(page.locator("details.how")).toContainText("your wallet (we've tested Lace and 1AM) asks you before anything is sent.");
   await expect(page.getByRole("heading", { name: "Set up payroll" })).toBeVisible();
   await page.getByRole("tab", { name: "My pay" }).click();
   await expect(page.getByText("Connect the wallet you get paid to")).toBeVisible();

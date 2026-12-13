@@ -290,7 +290,7 @@ export default function App() {
               <h2>Sign in with your wallet</h2>
               <p className="muted small">
                 Your wallet is your sign-in: no email, no password. First time? A wallet is a free app that holds your money and asks you
-                before anything is paid. Tested with Lace.
+                before anything is paid. Tested with Lace and 1AM.
               </p>
               {wallets.length > 0 ? (
                 <div className="wallet-list">

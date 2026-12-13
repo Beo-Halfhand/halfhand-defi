@@ -65,7 +65,7 @@ function HowItWorks() {
         their wallet.
       </p>
       <ol>
-        <li><strong>Your wallet is your sign-in.</strong> No email or password: your wallet (we've tested Lace) asks you before anything is sent.</li>
+        <li><strong>Your wallet is your sign-in.</strong> No email or password: your wallet (we've tested Lace and 1AM) asks you before anything is sent.</li>
         <li><strong>The money stays in your payroll balance, not with PayDay.</strong> It sits on Cardano, and only your approvers can add or stop people and move unearned money out.</li>
         <li><strong>Team members collect their own pay</strong> from their wallet, any time after payday. They can only collect pay they've earned.</li>
         <li><strong>What it costs: PayDay's fee is 0.5%</strong> of each payment, from the payroll balance. Each action also has a small network fee in ADA, paid by the wallet that signs it.</li>

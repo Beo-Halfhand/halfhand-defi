@@ -5,7 +5,7 @@
 //  2. While a transaction confirms: a moving bar and "Waiting for the network".
 //  3. "+ New payroll" is easy to find: a clear header button, and "Start
 //     another payroll" in the page itself.
-//  4. Sign-in: one button per wallet (1AM showed twice); "Tested with Lace."
+//  4. Sign-in: one button per wallet (1AM showed twice); "Tested with Lace and 1AM."
 //  5. Add funds names the currency, and says how to pay in another.
 //  6. Placeholders read as examples ("e.g."), not as filled values.
 //  7. "Monthly pays every 30 days" only under Monthly; "Nothing due" when no one is scheduled.
@@ -213,7 +213,8 @@ test("4. Sign-in: one button per wallet (1AM under two keys shows once), and the
   await page.goto("/");
   const card = page.locator(".wallet-card");
   await expect(card.locator(".wallet-btn")).toHaveText(["lace", "eternl", "1AM"]);
-  await expect(card).toContainText("Tested with Lace.");
+  await expect(card).toContainText("Tested with Lace and 1AM.");
+  await expect(card).not.toContainText("Tested with Lace.");
   await expect(card).not.toContainText("Eternl both work");
 });
 
