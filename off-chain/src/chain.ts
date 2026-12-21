@@ -1,9 +1,9 @@
 // How off-chain reaches the chain: the deploy component's provider choice,
 // copied (see the <shared-chain> block). Values are read, never printed.
 //
-//   preprod  Demeter when DEMETER_API_KEY is set, else Blockfrost when
-//            BLOCKFROST_PROJECT_ID is set; PAYDAY_PROVIDER=demeter|blockfrost
-//            picks one by name. Checked to really be preprod.
+//   preprod  Demeter, with DEMETER_API_KEY (Blockfrost ends Cardano Preprod
+//            on 30 December 2026 and is never a fallback). Checked to really
+//            be preprod.
 //   devnet   only when asked for by name (`--network devnet`, or
 //            PAYDAY_TEST_DEVNET=1 for the devnet tests); its address is
 //            INDEXER_URL, which `just -f devnet/Justfile dev` writes.
@@ -22,40 +22,43 @@ export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 const env = (name: string) => (process.env[name] ?? "").trim();
 
-export type PreprodProvider = "demeter" | "blockfrost";
+export type PreprodProvider = "demeter";
 
 /**
- * The preprod provider to use. PAYDAY_PROVIDER (demeter or blockfrost) picks
- * one by name, and then only that one: its key must be set. Unset, Demeter
- * wins when both keys are set. Null when nothing usable is set.
+ * Blockfrost ends Cardano Preprod on 30 December 2026, so PayDay reaches
+ * preprod through Demeter only. A Blockfrost key is never used as a fallback:
+ * it gets this message instead.
+ */
+export const BLOCKFROST_PREPROD_CLOSED =
+  "Blockfrost ends Cardano Preprod on 30 December 2026, so PayDay no longer uses BLOCKFROST_PROJECT_ID. Set DEMETER_API_KEY (a Demeter Cardano Preprod key, https://demeter.run) in .env.";
+
+/** Demeter's Blockfrost-compatible Cardano Preprod API (its plain host; the key goes in front of it or in a header). */
+export const DEMETER_PREPROD_HOST = "cardano-preprod.blockfrost-m1.demeter.run";
+
+/**
+ * The preprod provider to use: Demeter, when DEMETER_API_KEY is set. Null when
+ * it is not. PAYDAY_PROVIDER may be blank or demeter; blockfrost is refused
+ * with BLOCKFROST_PREPROD_CLOSED.
  */
 export function preprodProvider(): PreprodProvider | null {
   const asked = env("PAYDAY_PROVIDER").toLowerCase();
-  if (asked !== "" && asked !== "demeter" && asked !== "blockfrost") {
-    throw new Error("PAYDAY_PROVIDER must be demeter or blockfrost (or blank).");
+  if (asked === "blockfrost") throw new Error(`PAYDAY_PROVIDER is blockfrost: ${BLOCKFROST_PREPROD_CLOSED}`);
+  if (asked !== "" && asked !== "demeter") {
+    throw new Error("PAYDAY_PROVIDER must be demeter (or blank).");
   }
-  if (asked === "demeter") return env("DEMETER_API_KEY") ? "demeter" : null;
-  if (asked === "blockfrost") return env("BLOCKFROST_PROJECT_ID") ? "blockfrost" : null;
-  if (env("DEMETER_API_KEY")) return "demeter";
-  if (env("BLOCKFROST_PROJECT_ID")) return "blockfrost";
-  return null;
+  return env("DEMETER_API_KEY") ? "demeter" : null;
 }
 
 /** The setting a preprod run still needs, by name. */
 export function missingPreprodKey(): string {
-  const asked = env("PAYDAY_PROVIDER").toLowerCase();
-  if (asked === "demeter") return "DEMETER_API_KEY (PAYDAY_PROVIDER is demeter)";
-  if (asked === "blockfrost") return "BLOCKFROST_PROJECT_ID (PAYDAY_PROVIDER is blockfrost)";
-  return "DEMETER_API_KEY or BLOCKFROST_PROJECT_ID";
+  if (env("BLOCKFROST_PROJECT_ID")) return `DEMETER_API_KEY (${BLOCKFROST_PREPROD_CLOSED})`;
+  return "DEMETER_API_KEY";
 }
 
 /** Which provider the environment names, without exposing any value. */
 export function providerSource(target: Target): string | null {
   if (target === "devnet") return env("INDEXER_URL") ? "local devnet (INDEXER_URL)" : null;
-  const p = preprodProvider();
-  if (p === "demeter") return "Demeter (DEMETER_API_KEY)";
-  if (p === "blockfrost") return "Blockfrost (BLOCKFROST_PROJECT_ID)";
-  return null;
+  return preprodProvider() === "demeter" ? "Demeter (DEMETER_API_KEY)" : null;
 }
 
 export function createProvider(target: Target): ChainProvider {
@@ -65,11 +68,13 @@ export function createProvider(target: Target): ChainProvider {
     const admin = env("YACI_ADMIN_URL");
     return admin ? new YaciProvider(url, admin) : new YaciProvider(url);
   }
-  const p = preprodProvider();
-  if (p === "demeter") {
-    return new BlockfrostProvider(`https://${env("DEMETER_API_KEY")}.cardano-preprod.blockfrost-m1.demeter.run/api/v0`);
+  if (preprodProvider() === "demeter") {
+    // The key goes in front of Demeter's host name, so it must be one DNS label (never a dot, slash or @).
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{7,62}$/.test(env("DEMETER_API_KEY"))) {
+      throw new Error("DEMETER_API_KEY in .env is not in the shape of a Demeter key (letters, digits, _ or -, 8 to 63 long).");
+    }
+    return new BlockfrostProvider(`https://${env("DEMETER_API_KEY")}.${DEMETER_PREPROD_HOST}/api/v0`);
   }
-  if (p === "blockfrost") return new BlockfrostProvider(env("BLOCKFROST_PROJECT_ID"));
   throw new Error(`No preprod provider: set ${missingPreprodKey()} in .env.`);
 }
 
@@ -102,9 +107,36 @@ export async function resolveNetwork(target: Target, provider: ChainProvider): P
   });
 }
 
+/**
+ * A provider failure in plain words, the key never in it. Mesh throws a JSON
+ * string ({ status, … }) for an HTTP answer; a Demeter URL carries the key in
+ * its host, so any text is scrubbed of it.
+ */
+export function providerProblem(e: unknown): string {
+  const text = typeof e === "string" ? e : e instanceof Error ? e.message : (() => { try { return JSON.stringify(e); } catch { return String(e); } })();
+  let status: number | undefined;
+  try { status = Number(JSON.parse(text)?.status) || undefined; } catch { /* not Mesh's JSON */ }
+  if (status === 401 || status === 403) {
+    return `Demeter refused DEMETER_API_KEY (HTTP ${status}). Check the key in .env: it must be a Demeter Cardano Preprod key. Nothing was sent.`;
+  }
+  if (status === 402 || status === 429) {
+    return `Demeter turned the request away (HTTP ${status}): the key's quota or rate limit. Nothing was sent.`;
+  }
+  // Mesh hides a network failure (DNS, timeout, refused) behind "XMLHttpRequest is not defined" on Node: say what it means.
+  if (!status && /XMLHttpRequest/.test(text)) return "Demeter could not be reached (no answer: network, DNS or timeout). Nothing was sent.";
+  const key = env("DEMETER_API_KEY");
+  const scrubbed = key ? text.replace(new RegExp(key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "<DEMETER_API_KEY>") : text;
+  return `The chain provider could not be reached${status ? ` (HTTP ${status})` : ""}: ${scrubbed.slice(0, 200)}. Nothing was sent.`;
+}
+
 /** Refuse to go on unless the provider really serves preprod (magic 1). */
 export async function assertPreprod(provider: ChainProvider): Promise<void> {
-  const genesis = await provider.get("genesis");
+  let genesis: { network_magic?: unknown } | undefined;
+  try {
+    genesis = await provider.get("genesis");
+  } catch (e) {
+    throw new Error(providerProblem(e));
+  }
   if (genesis?.network_magic !== 1) {
     throw new Error(`The provider is not on preprod (network magic ${genesis?.network_magic ?? "unknown"}). Nothing was sent.`);
   }

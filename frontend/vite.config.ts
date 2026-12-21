@@ -15,9 +15,9 @@ import { chooseProvider, proxyTarget, redactedProxyError } from "./provider";
 // from the root .env (the project's connection seam) and forwards the page's
 // requests to /chain on to the provider, adding the key on the way out.
 //
-//   DEMETER_API_KEY        → Demeter's Blockfrost-compatible API (default)
-//   BLOCKFROST_PROJECT_ID  → Blockfrost (fallback)
-//   PAYDAY_PROVIDER        → demeter or blockfrost: use that one only
+//   DEMETER_API_KEY        → Demeter's Blockfrost-compatible Preprod API (the only provider)
+//   BLOCKFROST_PROJECT_ID  → not used: Blockfrost ends Cardano Preprod on 30 December 2026
+//   PAYDAY_PROVIDER        → blank or demeter (blockfrost is refused)
 //
 // The frontend is preprod-only, so it never follows INDEXER_URL to a devnet.
 for (const path of [resolve(__dirname, "../.env"), resolve(__dirname, ".env.local")]) {
@@ -62,7 +62,7 @@ const allowedHosts = appHost ? [appHost] : undefined;
 
 // One line at start-up naming the provider, never the key.
 if (devnetTarget) console.log("chain: local devnet build (no /chain proxy; the bot answers it)");
-else console.log(`chain: preprod via ${source === "demeter" ? "Demeter" : source === "blockfrost" ? "Blockfrost" : "nothing yet (set a provider key in ../.env)"}`);
+else console.log(`chain: preprod via ${source === "demeter" ? "Demeter" : `nothing yet (set DEMETER_API_KEY in ../.env)${"note" in chosen && chosen.note ? `. ${chosen.note}` : ""}`}`);
 
 // Payday's preprod launch record, written by the deploy component
 // (deployments/preprod.json), and the demo's test dollar (preprod.pdusd.json).

@@ -27,7 +27,7 @@ in [Run it](#run-it).
 | Our own validators, with tests | `on-chain/validators/payday.ak` (the payroll pot and its token policy) and `on-chain/validators/payday_settings.ak` (fee settings); rules in `on-chain/lib/payroll/`. Each attack and the test that stops it: [`SECURITY.md`](SECURITY.md) | `just -f on-chain/Justfile test` |
 | Validators on preprod, with script addresses and policy IDs | [Preprod addresses](#preprod-addresses) below; the same values in `deployments/preprod.json` | Look up the launch transaction `3fdd4309…5117` on any preprod explorer |
 | What runs on preprod is this repo's latest compiled code | `deploy/test/preprod-record.test.ts` compiles both validators from `on-chain/`, applies the same settings the launch used, and compares the resulting hashes and addresses with `deployments/preprod.json` and the table below. It fails if any contract code changes without a new deploy | `just check-preprod` (also part of `just test`). On a preprod explorer, output #1 of the launch transaction holds a reference script with hash `e95f7088…8dd5`, the pot script hash in the table |
-| Frontend reads a preprod provider key from `.env` | `.env.example`: a free preprod key from [Demeter](https://demeter.run) (`DEMETER_API_KEY`) or [Blockfrost](https://blockfrost.io) (`BLOCKFROST_PROJECT_ID`). See [Settings (.env)](#settings-env) | `cp .env.example .env`, add a key, run `just frontend`. The server's first line names the provider, never the key |
+| Frontend reads a preprod provider key from `.env` | `.env.example`: a preprod key from [Demeter](https://demeter.run) (`DEMETER_API_KEY`). Blockfrost ends Cardano Preprod on 30 December 2026, so a Blockfrost key is not used. See [Settings (.env)](#settings-env) | `cp .env.example .env`, add a key, run `just frontend`. The server's first line names the provider, never the key |
 | Demo data only | The app's example mode shows an invented team, Northwind Studio, with invented people and addresses (`frontend/src/lib/payday.ts`, "example data"). Tests use invented names and throwaway wallets. Preprod pays in test tokens (test ADA, pdUSD, tUSDM), never real money | Open http://localhost:5173/?demo: a yellow line says "Example data. These people and payments aren't real." Every example address in `frontend/src/lib/payday.ts` contains `example0only` |
 | README lists the team and an overview | [Team](#team) above, [How it works](#how-it-works) below | Read on |
 
@@ -131,8 +131,8 @@ just frontend   # the web app on http://localhost:5173 (preprod; needs a provide
 
 No provider key yet? Run `just frontend` anyway and open
 `http://localhost:5173/?demo`: every screen with made-up example data,
-nothing sent. For the real app on preprod, put a free preprod key from
-Demeter or Blockfrost in `.env` (see [Settings](#settings-env)).
+nothing sent. For the real app on preprod, put a preprod key from
+Demeter in `.env` (see [Settings](#settings-env)).
 
 `just test` runs the whole flow on a throwaway Yaci devnet: deploy the fee
 settings, open a pot, top it up, pay someone with the fee taken, refuse a
@@ -161,10 +161,10 @@ reads the same file.
 |---|---|
 | `CARDANO_NETWORK` | Always `preprod` for this project. |
 | `DEMETER_API_KEY` | Chain access for preprod through [Demeter](https://demeter.run). |
-| `BLOCKFROST_PROJECT_ID` | Alternative chain access through [Blockfrost](https://blockfrost.io), used when there is no Demeter key. |
+| `BLOCKFROST_PROJECT_ID` | Not used. Blockfrost ends Cardano Preprod on 30 December 2026. If it is the only key set, every part stops and asks for `DEMETER_API_KEY`; it is never a fallback. |
 | `PAYDAY_FAUCET` | Optional, preprod demo only: `on` shows "Get 1,000 test dollars" in the app. The app's server mints pdUSD from the `PAYDAY_DEPLOY_SKEY` key (the token's issuer) to the wallet that asks, once per wallet per UTC day. Off when blank. |
 | `PAYDAY_FAUCET_DAILY_MAX` | Optional: the most faucet mints a day in all (default 50). Each mint also sends about 1 ADA (the ledger minimum) from the deploy wallet with the tokens. |
-| `PAYDAY_PROVIDER` | Optional: `demeter` or `blockfrost` to use that provider only, even when both keys are set. Blank: Demeter wins. |
+| `PAYDAY_PROVIDER` | Optional: blank or `demeter`. `blockfrost` is refused (Blockfrost ends Cardano Preprod on 30 December 2026). |
 | `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` | Written by `just -f devnet/Justfile dev` when a local devnet is running. Leave them blank or commented out otherwise. A devnet is only used when asked for by name (`--network devnet`, `network=devnet`, `just -f off-chain/Justfile test-devnet`); while `INDEXER_URL` is set, preprod commands stop and say so. |
 | `PAYDAY_DEPLOY_SKEY` | Absolute path (or one starting with `~/`) to the deployer's cardano-cli payment signing key file, for the deploy and for off-chain commands such as `mint-pdusd`. Keep the key outside this folder; the key itself never goes in `.env`. |
 | `MNEMONIC` | Off-chain only, optional: a seed phrase to sign with instead of `PAYDAY_DEPLOY_SKEY`. Leave it blank to use the key file. |
@@ -173,14 +173,15 @@ reads the same file.
 | `PAYDAY_FEE_ADDRESS` | Deploy only, optional: where fees go (default: the deployer's address). A base or enterprise `addr_test1…` address; anything a payment can't reach (a pointer or reward address, a wrong-length key hash) is refused before anything is built. |
 | `PAYDAY_FEE_DELAY_MS` | Deploy only, optional: notice before a fee change applies (default and minimum: one day). |
 
-Built and tested on Demeter (preferred); any Blockfrost-compatible key works.
+Built and tested on Demeter, through its Blockfrost-compatible API.
 
-The deploy, the off-chain commands and the app choose chain access the same
-way: Demeter when `DEMETER_API_KEY` is set, else Blockfrost when
-`BLOCKFROST_PROJECT_ID` is set, unless `PAYDAY_PROVIDER` names one. Each
-off-chain command first prints one line naming it, such as
-`network: preprod via Blockfrost`, and the app's server prints
-`chain: preprod via Blockfrost` when it starts; never a key.
+The deploy, the off-chain commands and the app reach preprod the same way:
+through Demeter, with `DEMETER_API_KEY`. There is no fallback. Without the
+key they stop and name it; a key Demeter refuses stops them with "Demeter
+refused DEMETER_API_KEY" (the deploy and off-chain commands) or "The chain
+provider refused the API key" (the app). Each off-chain command first prints
+one line naming the provider, `network: preprod via Demeter`, and the app's
+server prints `chain: preprod via Demeter` when it starts; never a key.
 
 Never commit `.env` or a signing key.
 

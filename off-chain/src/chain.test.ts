@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { BlockfrostProvider, YaciProvider } from "@meshsdk/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createProvider, providerSource } from "./chain.js";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import { assertPreprod, BLOCKFROST_PREPROD_CLOSED, createProvider, providerProblem, providerSource } from "./chain.js";
 import { loadEnv, networkLine, parseTarget, preprodConflict } from "./node.js";
 
 // Made-up values: the tests check they never show up in a message.
@@ -46,59 +49,68 @@ describe("provider choice (the deploy component's)", () => {
     expect(block(readFileSync(resolve(here, "chain.ts"), "utf-8"))).toBe(block(readFileSync(deployChain, "utf-8")));
   });
 
-  it("preprod goes through Blockfrost when only BLOCKFROST_PROJECT_ID is set", () => {
-    setEnv({ BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
-    expect(providerSource("preprod")).toBe("Blockfrost (BLOCKFROST_PROJECT_ID)");
-    expect(createProvider("preprod")).toBeInstanceOf(BlockfrostProvider);
-  });
-
-  it("preprod goes through Demeter when DEMETER_API_KEY is set (it wins over Blockfrost, as in deploy)", () => {
+  it("preprod goes through Demeter when DEMETER_API_KEY is set, with or without a Blockfrost key", () => {
     setEnv({ DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
     expect(providerSource("preprod")).toBe("Demeter (DEMETER_API_KEY)");
+    expect(createProvider("preprod")).toBeInstanceOf(BlockfrostProvider);
     setEnv({ DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
     expect(providerSource("preprod")).toBe("Demeter (DEMETER_API_KEY)");
-  });
-
-  it("PAYDAY_PROVIDER picks one by name: blockfrost even when a Demeter key is set, and back", () => {
-    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
-    expect(providerSource("preprod")).toBe("Blockfrost (BLOCKFROST_PROJECT_ID)");
-    expect(createProvider("preprod")).toBeInstanceOf(BlockfrostProvider);
-    setEnv({ PAYDAY_PROVIDER: "Demeter", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
+    setEnv({ PAYDAY_PROVIDER: " Demeter ", DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
     expect(providerSource("preprod")).toBe("Demeter (DEMETER_API_KEY)");
   });
 
-  it("a provider asked for by name without its key stops, naming the key, never swapping", () => {
-    setEnv({ PAYDAY_PROVIDER: "demeter", BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
+  it("a Blockfrost key alone is never a fallback: it stops, asks for DEMETER_API_KEY and says why", () => {
+    setEnv({ BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
     expect(providerSource("preprod")).toBeNull();
-    expect(() => createProvider("preprod")).toThrow(/DEMETER_API_KEY \(PAYDAY_PROVIDER is demeter\)/);
+    let msg = "";
+    try { createProvider("preprod"); } catch (e) { msg = (e as Error).message; }
+    expect(msg).toMatch(/^No preprod provider: set DEMETER_API_KEY/);
+    expect(msg).toContain("Blockfrost ends Cardano Preprod on 30 December 2026");
+    noValues(msg);
     const r = loadEnv("preprod", []);
-    expect(!r.ok && r.missing).toEqual(["DEMETER_API_KEY (PAYDAY_PROVIDER is demeter)"]);
-    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
-    expect(() => createProvider("preprod")).toThrow(/BLOCKFROST_PROJECT_ID \(PAYDAY_PROVIDER is blockfrost\)/);
+    expect(!r.ok && r.missing).toEqual([`DEMETER_API_KEY (${BLOCKFROST_PREPROD_CLOSED})`]);
+  });
+
+  it("PAYDAY_PROVIDER=blockfrost is refused, even with both keys set", () => {
+    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
+    expect(() => providerSource("preprod")).toThrow(/PAYDAY_PROVIDER is blockfrost: Blockfrost ends Cardano Preprod/);
+    expect(() => createProvider("preprod")).toThrow(/PAYDAY_PROVIDER is blockfrost/);
+  });
+
+  it("PAYDAY_PROVIDER=demeter without its key stops, naming the key", () => {
+    setEnv({ PAYDAY_PROVIDER: "demeter", PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
+    expect(providerSource("preprod")).toBeNull();
+    expect(() => createProvider("preprod")).toThrow(/set DEMETER_API_KEY in \.env/);
+    const r = loadEnv("preprod", []);
+    expect(!r.ok && r.missing).toEqual(["DEMETER_API_KEY"]);
+  });
+
+  it("a Demeter key that cannot sit in a host name is refused, without showing it", () => {
+    for (const bad of ["FAKE.evil.example/x", "FAKE@host0123", "short"]) {
+      setEnv({ DEMETER_API_KEY: bad });
+      let msg = "";
+      try { createProvider("preprod"); } catch (e) { msg = (e as Error).message; }
+      expect(msg).toMatch(/not in the shape of a Demeter key/);
+      expect(msg).not.toContain(bad);
+    }
   });
 
   it("refuses any other PAYDAY_PROVIDER", () => {
     setEnv({ PAYDAY_PROVIDER: "koios", DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
-    expect(() => providerSource("preprod")).toThrow(/demeter or blockfrost/);
-  });
-
-  it("the network line names the provider PAYDAY_PROVIDER picked", () => {
-    setEnv({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
-    const r = loadEnv("preprod", []);
-    expect(r.ok && networkLine(r.env)).toBe("network: preprod via Blockfrost");
+    expect(() => providerSource("preprod")).toThrow(/PAYDAY_PROVIDER must be demeter \(or blank\)/);
   });
 
   it("INDEXER_URL never makes preprod go to a devnet", () => {
-    setEnv({ INDEXER_URL: FAKE.INDEXER_URL, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
+    setEnv({ INDEXER_URL: FAKE.INDEXER_URL, DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
     expect(createProvider("preprod")).toBeInstanceOf(BlockfrostProvider);
     setEnv({ INDEXER_URL: FAKE.INDEXER_URL });
     expect(providerSource("preprod")).toBeNull();
-    expect(() => createProvider("preprod")).toThrow(/DEMETER_API_KEY or BLOCKFROST_PROJECT_ID/);
+    expect(() => createProvider("preprod")).toThrow(/set DEMETER_API_KEY in \.env/);
   });
 
   it("a devnet only when asked for by name, at INDEXER_URL", () => {
     expect(() => createProvider("devnet")).toThrow(/INDEXER_URL is not set/);
-    setEnv({ INDEXER_URL: FAKE.INDEXER_URL, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID });
+    setEnv({ INDEXER_URL: FAKE.INDEXER_URL, DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
     expect(createProvider("devnet")).toBeInstanceOf(YaciProvider);
   });
 
@@ -112,7 +124,7 @@ describe("provider choice (the deploy component's)", () => {
 
 describe("the preprod guard", () => {
   it("stops when CARDANO_NETWORK is preprod and INDEXER_URL is also set, naming both, showing no value", () => {
-    setEnv({ CARDANO_NETWORK: "preprod", INDEXER_URL: FAKE.INDEXER_URL, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
+    setEnv({ CARDANO_NETWORK: "preprod", INDEXER_URL: FAKE.INDEXER_URL, DEMETER_API_KEY: FAKE.DEMETER_API_KEY, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
     const r = loadEnv("preprod", []);
     expect(r.ok).toBe(false);
     const conflict = !r.ok ? r.conflict ?? "" : "";
@@ -139,20 +151,75 @@ describe("the preprod guard", () => {
   });
 
   it("goes on with no conflict, and the first line names the provider, never a key", () => {
-    setEnv({ CARDANO_NETWORK: "preprod", BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
+    setEnv({ CARDANO_NETWORK: "preprod", DEMETER_API_KEY: FAKE.DEMETER_API_KEY, BLOCKFROST_PROJECT_ID: FAKE.BLOCKFROST_PROJECT_ID, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
     const r = loadEnv("preprod", []);
     expect(r.ok).toBe(true);
     const line = r.ok ? networkLine(r.env) : "";
-    expect(line).toBe("network: preprod via Blockfrost");
+    expect(line).toBe("network: preprod via Demeter");
     noValues(line);
-    setEnv({ DEMETER_API_KEY: FAKE.DEMETER_API_KEY, PAYDAY_DEPLOY_SKEY: FAKE.PAYDAY_DEPLOY_SKEY });
-    const d = loadEnv("preprod", []);
-    expect(d.ok && networkLine(d.env)).toBe("network: preprod via Demeter");
   });
 
   it("names what is missing, by key", () => {
     const r = loadEnv("preprod", []);
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.missing).toEqual(["DEMETER_API_KEY or BLOCKFROST_PROJECT_ID", "MNEMONIC (or PAYDAY_DEPLOY_SKEY)"]);
+    expect(!r.ok && r.missing).toEqual(["DEMETER_API_KEY", "MNEMONIC (or PAYDAY_DEPLOY_SKEY)"]);
+  });
+});
+
+// A fake Blockfrost-compatible server on 127.0.0.1 stands in for Demeter: no network, no real key.
+describe("a missing, refused or wrong key gives a clear error (fake server)", () => {
+  let server: Server;
+  let base = "";
+  let answer: { status: number; body: unknown } = { status: 200, body: { network_magic: 1 } };
+  const seen: { path: string; projectId: string | undefined }[] = [];
+  beforeEach(async () => {
+    seen.length = 0;
+    server = createServer((req, res) => {
+      seen.push({ path: req.url ?? "", projectId: req.headers["project_id"] as string | undefined });
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(JSON.stringify(answer.body));
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v0`;
+  });
+  afterEach(async () => { await new Promise((ok) => server.close(ok)); });
+
+  it("preprod (magic 1) passes, and no Blockfrost project_id header is sent", async () => {
+    answer = { status: 200, body: { network_magic: 1 } };
+    await expect(assertPreprod(new BlockfrostProvider(base))).resolves.toBeUndefined();
+    expect(seen.map((s) => s.path)).toEqual(["/api/v0/genesis"]);
+    expect(seen[0].projectId).toBeUndefined();
+  });
+
+  it("a refused key (403) says Demeter refused DEMETER_API_KEY, and nothing was sent", async () => {
+    setEnv({ DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
+    answer = { status: 403, body: { error: "Forbidden", message: "Invalid project token." } };
+    const e = await assertPreprod(new BlockfrostProvider(base)).catch((x) => x as Error);
+    expect(e.message).toMatch(/^Demeter refused DEMETER_API_KEY \(HTTP 403\)\. Check the key in \.env/);
+    expect(e.message).toContain("Nothing was sent");
+    noValues(e.message);
+  });
+
+  it("401 reads the same; 429 is a quota or rate limit", async () => {
+    answer = { status: 401, body: {} };
+    await expect(assertPreprod(new BlockfrostProvider(base))).rejects.toThrow(/Demeter refused DEMETER_API_KEY \(HTTP 401\)/);
+    answer = { status: 429, body: {} };
+    await expect(assertPreprod(new BlockfrostProvider(base))).rejects.toThrow(/turned the request away \(HTTP 429\)/);
+  });
+
+  it("a provider on another network is refused (magic 2, Preview)", async () => {
+    answer = { status: 200, body: { network_magic: 2 } };
+    await expect(assertPreprod(new BlockfrostProvider(base))).rejects.toThrow(/not on preprod \(network magic 2\)/);
+  });
+
+  it("an unreachable provider never shows the key that a Demeter URL carries", async () => {
+    setEnv({ DEMETER_API_KEY: FAKE.DEMETER_API_KEY });
+    // Nothing listens on port 9; the key sits in the URL the way Demeter's host carries it.
+    const e = await assertPreprod(new BlockfrostProvider(`http://127.0.0.1:9/${FAKE.DEMETER_API_KEY}/api/v0`)).catch((x) => x as Error);
+    expect(e.message).toMatch(/^Demeter could not be reached \(no answer|^The chain provider could not be reached/);
+    noValues(e.message);
+    // Case does not hide the key: a URL parser lowercases host names.
+    expect(providerProblem(`GET https://${FAKE.DEMETER_API_KEY.toLowerCase()}.cardano-preprod.blockfrost-m1.demeter.run failed`)).not.toMatch(new RegExp(FAKE.DEMETER_API_KEY, "i"));
+    expect(providerProblem(`GET https://${FAKE.DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.demeter.run failed`)).not.toContain(FAKE.DEMETER_API_KEY);
   });
 });

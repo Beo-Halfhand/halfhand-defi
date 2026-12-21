@@ -1,7 +1,7 @@
 # Frontend component (Vite + React + MeshJS) — Payday
 # Talks to Payday's preprod deployment (../deployments/preprod.json, written by
-# the deploy component). Reads the chain provider key from ../.env (DEMETER_API_KEY, or
-# BLOCKFROST_PROJECT_ID as a fallback; PAYDAY_PROVIDER picks one by name). The key stays on the local server:
+# the deploy component). Reads the chain provider key from ../.env (DEMETER_API_KEY; Blockfrost
+# ends Cardano Preprod on 30 December 2026 and is not used). The key stays on the local server:
 # the page calls /chain and the server adds the key. Preprod only.
 
 _install:

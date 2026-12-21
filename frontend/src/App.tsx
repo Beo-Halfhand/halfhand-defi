@@ -229,8 +229,9 @@ export default function App() {
         )}
         {chainSource === "none" && (
           <Notice tone="error">
-            Setup needed: this server has no connection to the network. Put a <code>DEMETER_API_KEY</code> (or a{" "}
-            <code>BLOCKFROST_PROJECT_ID</code>) in the project's <code>.env</code>, then restart <code>just frontend</code>.
+            Setup needed: this server has no connection to the network. Put a <code>DEMETER_API_KEY</code> (a Demeter
+            Cardano Preprod key) in the project's <code>.env</code>, then restart <code>just frontend</code>. A Blockfrost key no
+            longer works here: Blockfrost ends Cardano Preprod on 30 December 2026.
           </Notice>
         )}
         {providerOk === false && (

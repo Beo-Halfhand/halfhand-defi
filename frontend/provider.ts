@@ -1,25 +1,28 @@
 // Which chain provider the dev/preview server forwards /chain to. Same rule as
-// the deploy and off-chain components (their <shared-chain> block):
-// PAYDAY_PROVIDER=demeter|blockfrost picks one by name, and then only that one
-// (its key must be set); unset, Demeter wins when both keys are set.
+// the deploy and off-chain components (their <shared-chain> block): Demeter,
+// when DEMETER_API_KEY is set. Blockfrost ends Cardano Preprod on 30 December
+// 2026, so BLOCKFROST_PROJECT_ID is never used, not even as a fallback:
+// PAYDAY_PROVIDER=blockfrost is refused, and a Blockfrost key alone means no
+// provider (with a note that says why).
 // Runs in Node (vite.config.ts); the key never reaches the page.
 
-export type ChainSource = "demeter" | "blockfrost" | "none";
+export type ChainSource = "demeter" | "none";
+
+export const BLOCKFROST_PREPROD_CLOSED =
+  "Blockfrost ends Cardano Preprod on 30 December 2026, so PayDay no longer uses BLOCKFROST_PROJECT_ID. Set DEMETER_API_KEY (a Demeter Cardano Preprod key, https://demeter.run) in .env.";
 
 type Env = Record<string, string | undefined>;
 const read = (env: Env, name: string) => (env[name] ?? "").trim();
 
-export function chooseProvider(env: Env): { source: ChainSource; key: string } {
+export function chooseProvider(env: Env): { source: ChainSource; key: string; note?: string } {
   const asked = read(env, "PAYDAY_PROVIDER").toLowerCase();
-  if (asked !== "" && asked !== "demeter" && asked !== "blockfrost") {
-    throw new Error("PAYDAY_PROVIDER must be demeter or blockfrost (or blank).");
+  if (asked === "blockfrost") throw new Error(`PAYDAY_PROVIDER is blockfrost: ${BLOCKFROST_PREPROD_CLOSED}`);
+  if (asked !== "" && asked !== "demeter") {
+    throw new Error("PAYDAY_PROVIDER must be demeter (or blank).");
   }
   const demeter = read(env, "DEMETER_API_KEY");
-  const blockfrost = read(env, "BLOCKFROST_PROJECT_ID");
-  if (asked === "demeter") return demeter ? { source: "demeter", key: demeter } : { source: "none", key: "" };
-  if (asked === "blockfrost") return blockfrost ? { source: "blockfrost", key: blockfrost } : { source: "none", key: "" };
   if (demeter) return { source: "demeter", key: demeter };
-  if (blockfrost) return { source: "blockfrost", key: blockfrost };
+  if (read(env, "BLOCKFROST_PROJECT_ID")) return { source: "none", key: "", note: BLOCKFROST_PREPROD_CLOSED };
   return { source: "none", key: "" };
 }
 
@@ -31,7 +34,6 @@ export function chooseProvider(env: Env): { source: ChainSource; key: string } {
  */
 export function proxyTarget(chosen: { source: ChainSource; key: string }): { target: string; headers: Record<string, string> } | null {
   if (chosen.source === "demeter") return { target: "https://cardano-preprod.blockfrost-m1.demeter.run", headers: { "dmtr-api-key": chosen.key } };
-  if (chosen.source === "blockfrost") return { target: "https://cardano-preprod.blockfrost.io", headers: { project_id: chosen.key } };
   return null;
 }
 

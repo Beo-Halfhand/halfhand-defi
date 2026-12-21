@@ -7,26 +7,28 @@ const D = "FAKEdemeter";
 const B = "preprodFAKEblockfrost";
 
 describe("frontend provider choice (same rule as deploy and off-chain)", () => {
-  it("prefers Demeter when both keys are set and nothing is asked for", () => {
+  it("Demeter when DEMETER_API_KEY is set, with or without a Blockfrost key", () => {
+    expect(chooseProvider({ DEMETER_API_KEY: D })).toEqual({ source: "demeter", key: D });
     expect(chooseProvider({ DEMETER_API_KEY: D, BLOCKFROST_PROJECT_ID: B })).toEqual({ source: "demeter", key: D });
+    expect(chooseProvider({ PAYDAY_PROVIDER: " Demeter ", DEMETER_API_KEY: D }).source).toBe("demeter");
   });
-  it("uses whichever key is set", () => {
-    expect(chooseProvider({ BLOCKFROST_PROJECT_ID: B }).source).toBe("blockfrost");
-    expect(chooseProvider({ DEMETER_API_KEY: D }).source).toBe("demeter");
-    expect(chooseProvider({}).source).toBe("none");
+  it("a Blockfrost key alone is never a fallback: no provider, and a note that says why", () => {
+    const c = chooseProvider({ BLOCKFROST_PROJECT_ID: B });
+    expect(c.source).toBe("none");
+    expect(c.key).toBe("");
+    expect(c.note).toContain("Blockfrost ends Cardano Preprod on 30 December 2026");
+    expect(c.note).not.toContain(B);
+    expect(proxyTarget(c)).toBeNull();
   });
-  it("PAYDAY_PROVIDER=blockfrost uses Blockfrost even when a Demeter key is set", () => {
-    expect(chooseProvider({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: D, BLOCKFROST_PROJECT_ID: B })).toEqual({ source: "blockfrost", key: B });
-  });
-  it("PAYDAY_PROVIDER=demeter uses Demeter, in any case", () => {
-    expect(chooseProvider({ PAYDAY_PROVIDER: " Demeter ", DEMETER_API_KEY: D, BLOCKFROST_PROJECT_ID: B }).source).toBe("demeter");
-  });
-  it("a provider asked for by name without its key is not swapped for the other", () => {
+  it("no key at all: no provider", () => {
+    expect(chooseProvider({})).toEqual({ source: "none", key: "" });
     expect(chooseProvider({ PAYDAY_PROVIDER: "demeter", BLOCKFROST_PROJECT_ID: B }).source).toBe("none");
-    expect(chooseProvider({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: D }).source).toBe("none");
+  });
+  it("PAYDAY_PROVIDER=blockfrost is refused, even with both keys set", () => {
+    expect(() => chooseProvider({ PAYDAY_PROVIDER: "blockfrost", DEMETER_API_KEY: D, BLOCKFROST_PROJECT_ID: B })).toThrow(/PAYDAY_PROVIDER is blockfrost: Blockfrost ends Cardano Preprod/);
   });
   it("refuses any other name", () => {
-    expect(() => chooseProvider({ PAYDAY_PROVIDER: "koios", DEMETER_API_KEY: D })).toThrow(/demeter or blockfrost/);
+    expect(() => chooseProvider({ PAYDAY_PROVIDER: "koios", DEMETER_API_KEY: D })).toThrow(/demeter \(or blank\)/);
   });
 });
 
@@ -36,11 +38,6 @@ describe("the /chain proxy keeps the key out of the host name and logs", () => {
     expect(t.target).not.toContain(D);
     expect(t.target).toBe("https://cardano-preprod.blockfrost-m1.demeter.run");
     expect(t.headers).toEqual({ "dmtr-api-key": D });
-  });
-  it("Blockfrost: key in the project_id header", () => {
-    const t = proxyTarget({ source: "blockfrost", key: B })!;
-    expect(t.target).not.toContain(B);
-    expect(t.headers).toEqual({ project_id: B });
   });
   it("no provider: no proxy", () => expect(proxyTarget({ source: "none", key: "" })).toBeNull());
   it("an error that names the key is logged without it", () => {

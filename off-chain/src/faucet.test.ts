@@ -14,7 +14,7 @@ const BOB = addrFor("cc".repeat(28));
 const MAINNET = serializeAddressObj(pubKeyAddress("aa".repeat(28)), 1);
 
 const T0 = Date.parse("2026-12-10T20:00:00Z");
-const PREPROD = { PAYDAY_FAUCET: "on", CARDANO_NETWORK: "preprod", BLOCKFROST_PROJECT_ID: "preprodFAKEfaucetkey" };
+const PREPROD = { PAYDAY_FAUCET: "on", CARDANO_NETWORK: "preprod", DEMETER_API_KEY: "FAKEdemeterfaucetkey" };
 
 function setup(over: { dailyMax?: number; mint?: (to: string) => Promise<string>; logPath?: string } = {}) {
   let t = T0;

@@ -137,7 +137,7 @@ export function plainError(err: unknown): string {
   if (e?.code === -4 || /account changed/.test(lower))
     return "The wallet switched accounts. Reconnect to continue.";
 
-  if (status === 403 || status === 401) return "The chain provider refused the API key. Check DEMETER_API_KEY (or BLOCKFROST_PROJECT_ID) in .env, then restart `just frontend`.";
+  if (status === 403 || status === 401) return "The chain provider refused the API key. Check DEMETER_API_KEY (a Demeter Cardano Preprod key) in .env, then restart `just frontend`.";
   if (status === 404) return "Not found yet. If you just sent it, wait a few seconds and refresh.";
   // A 429 can also come wrapped in a read's message: "mint: fetching the outputs of … failed: {…"status":429}" (Preprod bot run 16, 12-12).
   if (status === 429 || /"status":\s*429\b/.test(text)) return "The network is busy. Wait a minute and try again.";

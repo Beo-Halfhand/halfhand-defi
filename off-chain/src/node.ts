@@ -27,14 +27,14 @@ export type { ChainProvider, Target };
 // already carries the bundled blueprint, and build their own BrowserWallet.
 //
 // The provider choice is the deploy component's (./chain.ts): preprod through
-// Demeter (DEMETER_API_KEY) or Blockfrost (BLOCKFROST_PROJECT_ID), and a local
-// devnet only when asked for by name. INDEXER_URL alone never selects one.
+// Demeter (DEMETER_API_KEY) only, and a local devnet only when asked for by
+// name. INDEXER_URL alone never selects one.
 
 export type PaydayEnv = {
   /** preprod, or a local devnet when asked for by name. */
   target: Target;
   networkId: 0;
-  /** How the chain is reached, by name only (never a key): "Blockfrost", "Demeter", "the local devnet". */
+  /** How the chain is reached, by name only (never a key): "Demeter", "the local devnet". */
   via: string;
   /** The signing wallet: a seed phrase (MNEMONIC)… */
   mnemonic: string[];
@@ -66,7 +66,7 @@ export function preprodConflict(env: Env = process.env): string | null {
   return null;
 }
 
-/** "Blockfrost (BLOCKFROST_PROJECT_ID)" → "Blockfrost"; the devnet by name. */
+/** "Demeter (DEMETER_API_KEY)" → "Demeter"; the devnet by name. */
 const viaName = (target: Target, source: string) =>
   target === "devnet" ? "the local devnet" : source.replace(/ \(.*\)$/, "");
 
@@ -76,7 +76,7 @@ const viaName = (target: Target, source: string) =>
  * secrets) without overriding anything already set in `process.env`.
  *
  * `target` is preprod unless the caller asks for a devnet by name. Needs a
- * provider for that target (preprod: DEMETER_API_KEY or BLOCKFROST_PROJECT_ID;
+ * provider for that target (preprod: DEMETER_API_KEY;
  * devnet: INDEXER_URL) and a signing wallet (MNEMONIC or PAYDAY_DEPLOY_SKEY).
  */
 export function loadEnv(
@@ -134,7 +134,7 @@ export function parseTarget(argv: string[]): { target: Target; rest: string[] } 
   return { target, rest };
 }
 
-/** The one line every command prints first, e.g. "network: preprod via Blockfrost". */
+/** The one line every command prints first, e.g. "network: preprod via Demeter". */
 export const networkLine = (env: Pick<PaydayEnv, "target" | "via">) => `network: ${env.target} via ${env.via}`;
 
 /**

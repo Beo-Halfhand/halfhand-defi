@@ -12,7 +12,7 @@ import { TxBuilder } from "@meshsdk/core";
 // (MNEMONIC or PAYDAY_DEPLOY_SKEY: the signing wallet). Prints public facts
 // only, never keys. Runs on preprod; add --network devnet for a local devnet.
 // Every command first prints one line naming where it goes, e.g.
-// "network: preprod via Blockfrost".
+// "network: preprod via Demeter".
 //
 //   npm start                              status
 //   npx tsx src/cli.ts mint-pdusd <whole dollars> [toAddress]
