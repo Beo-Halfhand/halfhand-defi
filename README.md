@@ -266,3 +266,7 @@ reserves, seniority, the fee rule) is new; the pieces below are reused.
   [aiken-lang/fuzz](https://github.com/aiken-lang/fuzz) v3.0.0.
 - [@noble/hashes](https://github.com/paulmillr/noble-hashes) for the pot
   token name hash off chain.
+
+## License
+
+Apache-2.0: see [LICENSE](LICENSE). PayDay started from IOG's cardano-init scaffold (also Apache-2.0); [NOTICE](NOTICE) lists the files that came from it.

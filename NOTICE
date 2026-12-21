@@ -1,0 +1,23 @@
+PayDay (halfhand-defi)
+Copyright 2026 Beo Halfhand
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project started from the cardano-init project scaffold
+(https://github.com/input-output-hk/cardano-init) by input-output-hk,
+licensed under the Apache License, Version 2.0. Its first commit
+(8bb8fe2) is the scaffold's output, unchanged. Files that came from the
+scaffold and are still here, most of them changed since: .gitignore,
+Justfile, README.md, devnet/ (Justfile, README.md, integration.test.mjs,
+scripts/devnet-test.sh, scripts/set-env.mjs), off-chain/ (.env.example,
+Justfile, package.json, scripts/bundle-blueprint.mjs, src/cli.ts,
+src/index.ts, src/node.ts, tsconfig.json), on-chain/Justfile,
+on-chain/aiken.toml and spec/README.md. The git history shows each change.
+
+PayDay uses these as dependencies; their code is not copied into this
+repository and stays under its own license:
+- input-output-hk/contracts-library-aiken v0.2.0 (Apache-2.0)
+- aiken-lang/stdlib v4.0.0 and aiken-lang/fuzz v3.0.0 (Apache-2.0)
+- @meshsdk/core (Apache-2.0)
+- @noble/hashes (MIT)
+- Yaci DevKit (MIT), as a local devnet tool
