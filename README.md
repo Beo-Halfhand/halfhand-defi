@@ -147,10 +147,9 @@ chain…" until the claim is recorded, then shows the new state everywhere.
 
 The app's server listens on 127.0.0.1 only. To use it from another of your
 own machines, build and serve it (`just -f frontend/Justfile serve`, port
-4173) and put a private HTTPS proxy in front, for example
-`tailscale serve --bg --https=8443 4173`. Set `PAYDAY_APP_HOST` to the name
-that proxy answers on (such as `your-machine.your-tailnet.ts.net`); the
-server refuses requests for any other host name.
+4173) and put a private HTTPS proxy of your choice in front of that port. Set
+`PAYDAY_APP_HOST` to the host name the proxy answers on; the server refuses
+requests for any other host name.
 
 ## Settings (.env)
 

@@ -14,7 +14,7 @@ dev: _install
     @npx vite --host 127.0.0.1
 
 # Build, then serve the built app on http://127.0.0.1:4173, for a private proxy
-# such as `tailscale serve` (see README). PAYDAY_APP_HOST names the host it uses.
+# in front (see README). PAYDAY_APP_HOST names the host it uses.
 serve: _install
     @npm run --silent build
     @npx vite preview --host 127.0.0.1 --port 4173 --strictPort

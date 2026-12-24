@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { faucetSwitchOn, requestAllowed } from "./faucetServer";
 
-const APP = "app.example.ts.net";
+const APP = "app.example.net";
 
 describe("the /faucet route's own checks", () => {
   it("is off unless PAYDAY_FAUCET is on", () => {

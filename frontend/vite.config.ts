@@ -55,7 +55,7 @@ function chainProxy(): { source: string; proxy: Record<string, ProxyOptions> } {
 
 const { source, proxy } = chainProxy();
 // The server listens on 127.0.0.1 only. To open the app from another of your
-// machines, put a private proxy in front (e.g. `tailscale serve`) and name the
+// machines, put a private HTTPS proxy in front and name the
 // host it uses in PAYDAY_APP_HOST; Vite refuses any other Host header.
 const appHost = (process.env.PAYDAY_APP_HOST ?? "").trim().replace(/\.$/, "");
 const allowedHosts = appHost ? [appHost] : undefined;
