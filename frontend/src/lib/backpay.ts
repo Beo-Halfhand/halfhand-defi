@@ -59,7 +59,7 @@ export function setupPeopleError(people: NewPerson[], now = Date.now()): string 
   const seen = new Set<string>();
   for (const p of people) {
     const who = p.name.trim() || "Someone";
-    if (!isPreprodAddress(p.address)) return `${who}'s wallet address isn't on the test network. It starts with addr_test1.`;
+    if (!isPreprodAddress(p.address)) return `${who}'s wallet address isn't on Preprod. It starts with addr_test1.`;
     if (seen.has(walletKey(p.address))) return `${who}'s wallet is on the list twice.`;
     seen.add(walletKey(p.address));
     if (p.amount <= 0n) return `${who} needs an amount above zero.`;

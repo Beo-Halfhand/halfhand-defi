@@ -1,5 +1,5 @@
 // The /faucet route on the app's own server (dev and preview): the preprod
-// demo's "Get 1,000 test dollars". Runs in Node; the key never reaches the page.
+// demo's "Get 1,000 demo dollars". Runs in Node; the key never reaches the page.
 // Off unless PAYDAY_FAUCET=on: then, and only then, the faucet code is loaded
 // and it reads the deploy key named in ../.env (see off-chain/src/faucet.ts).
 
@@ -81,7 +81,7 @@ export function faucetPlugin(pdusd: { unit: string; issuerKeyHash: string } | nu
   function handle(req: IncomingMessage, res: ServerResponse, next: () => void) {
     if ((req.url ?? "").split("?")[0] !== "/faucet") return next();
     if (!requestAllowed(req.method ?? "GET", req.headers.host, req.headers.origin)) return send(res, 403, { message: "Not from this app." });
-    if (!on) return req.method === "GET" ? send(res, 200, { enabled: false }) : send(res, 404, { message: "The test-dollar faucet is off on this server." });
+    if (!on) return req.method === "GET" ? send(res, 200, { enabled: false }) : send(res, 404, { message: "The demo-dollar faucet is off on this server." });
     let body = "";
     let size = 0;
     req.on("data", (chunk: Buffer) => {

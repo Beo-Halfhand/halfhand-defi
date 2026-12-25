@@ -1,6 +1,6 @@
 # On-chain (Aiken)
 
-Validators for Payday, team treasury and payroll. Behavior is specified in
+Validators for PayDay, team treasury and payroll. Behavior is specified in
 [`../spec/payday.md`](../spec/payday.md); threats and the checks that stop them
 are in [`../SECURITY.md`](../SECURITY.md).
 

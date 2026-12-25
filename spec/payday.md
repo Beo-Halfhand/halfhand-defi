@@ -1,4 +1,4 @@
-# Payday: team treasury and payroll
+# PayDay: team treasury and payroll
 
 ## 1. Overview
 
@@ -273,8 +273,8 @@ Off-chain notes:
    5%, and can't change with less than a day's notice. Not yet held by the
    contract: `fee_settings_valid` doesn't check that `fee_address` is an
    address an output can reach. The off-chain encoders refuse one
-   (`feeAddress.ts` in deploy and off-chain); the contract check comes after
-   the hackathon (SECURITY.md, known limits).
+   (`feeAddress.ts` in deploy and off-chain); the contract check isn't
+   built yet (SECURITY.md, known limits).
 
 Known limits, accepted for this version, are listed in
 [`../SECURITY.md`](../SECURITY.md).
@@ -284,7 +284,7 @@ Known limits, accepted for this version, are listed in
 Library: [`input-output-hk/contracts-library`](https://github.com/input-output-hk/contracts-library),
 Aiken package `input-output-hk/contracts-library-aiken` v0.2.0.
 
-| Library piece | How Payday uses it |
+| Library piece | How PayDay uses it |
 |---|---|
 | **Settings**: `settings/reference` (`reference_spend`, `reference_mint`), `SettingsDatum`, propose/apply delay | Used whole for the protocol fee. `payday_settings` is the library's reference settings validator with a `FeeConfig` predicate plugged into its `validate_datum` hook. |
 | **Settings**: `settings/utils.get_settings_datum` | How `payday` reads the fee (reference input, located by NFT, policy as a parameter). |

@@ -217,7 +217,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
   const max = Math.max(list.length, 1);
   const errors = {
     name: name.trim() ? null : "Give your payroll a name, like your team or company.",
-    approvers: list.length === 0 ? "Add at least one approver (you can add yourself)." : bad ? (isMainnetAddress(bad) ? MAINNET_ADDRESS_TEXT : "One of these isn't a wallet address on the test network. They start with addr_test1.") : null,
+    approvers: list.length === 0 ? "Add at least one approver (you can add yourself)." : bad ? (isMainnetAddress(bad) ? MAINNET_ADDRESS_TEXT : "One of these isn't a wallet address on Preprod. They start with addr_test1.") : null,
   };
   const peopleOk = rows.every((r) => rowValid(r, token, rows));
   const valid = !errors.name && !errors.approvers && peopleOk && !importRefused && !imp.waiting;
@@ -902,7 +902,7 @@ function AddFunds({ conn, payroll, token, fee, onChange, startNew }: { conn: Con
   );
 }
 
-/** The preprod demo's "Get 1,000 test dollars", shown only when this server's faucet is on. */
+/** The preprod demo's "Get 1,000 demo dollars", shown only when this server's faucet is on. */
 function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => void }) {
   const [dollars, setDollars] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -912,16 +912,16 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
     if (!demoMode) faucetStatus().then((s) => setDollars(s.enabled ? s.dollars : 0));
   }, []);
   if (!dollars || !conn) return null;
-  const label = `Get ${dollars.toLocaleString("en-US")} test dollars`;
+  const label = `Get ${dollars.toLocaleString("en-US")} demo dollars`;
   return (
     <section className="card">
-      <h2>Test dollars</h2>
+      <h2>Demo dollars</h2>
       <p className="muted">
-        This demo runs on Cardano's test network and pays in pdUSD, a test dollar with no value. Get {dollars.toLocaleString("en-US")} for this wallet to add funds to a payroll, once a day.
+        This demo runs on Cardano's Preprod, the step before mainnet, and pays in pdUSD, a dollar PayDay made for the demo. It can't be exchanged for US dollars. Get {dollars.toLocaleString("en-US")} for this wallet to add funds to a payroll, once a day.
       </p>
       {USDM && (
         <p className="muted small" data-testid="usdm-source">
-          Paying in USDM instead? Its test version ({USDM.ticker}) comes from Moneta, not from this button:{" "}
+          Paying in USDM instead? On Preprod it's called {USDM.ticker} and comes from Moneta, not from this button:{" "}
           <a href="https://tusdm.moneta.global/" target="_blank" rel="noopener noreferrer">tusdm.moneta.global</a>.
         </p>
       )}
@@ -949,7 +949,7 @@ function TestDollars({ conn, onGot }: { conn: Connected | null; onGot: () => voi
       {error && <Notice tone="error">{error}</Notice>}
       {tx && (
         <Notice tone="ok">
-          Sent {dollars.toLocaleString("en-US")} test dollars to this wallet. Your wallet may take a minute to show them. <VerifyLink txHash={tx} label="Verify on chain" />
+          Sent {dollars.toLocaleString("en-US")} demo dollars to this wallet. Your wallet may take a minute to show them. <VerifyLink txHash={tx} label="Verify on chain" />
         </Notice>
       )}
     </section>

@@ -2,7 +2,7 @@ export const EXPLORER = "https://preprod.cardanoscan.io";
 export const txUrl = (hash: string) => `${EXPLORER}/transaction/${hash}`;
 export const addressUrl = (addr: string) => `${EXPLORER}/address/${addr}`;
 export const FAUCET_URL = "https://docs.cardano.org/cardano-testnets/tools/faucet";
-/** Moneta's page for its test dollar (tUSDM on Preprod). Link out only: PayDay gives out no test money itself. */
+/** Moneta's page for tUSDM, its USDM on Preprod. Link out only: PayDay gives out none itself. */
 export const TUSDM_URL = "https://tusdm.moneta.global/";
 
 export function ada(lovelace: bigint | number | string): string {
@@ -25,6 +25,6 @@ export const short = (s: string, head = 10, tail = 6) =>
   s.length <= head + tail + 1 ? s : `${s.slice(0, head)}…${s.slice(-tail)}`;
 
 export const isPreprodAddress = (a: string) => /^addr_test1[02-9ac-hj-np-z]{50,}$/.test(a.trim());
-/** A real-money (mainnet) address: this test version can't pay it. */
+/** A mainnet address: PayDay on Preprod can't pay it. */
 export const isMainnetAddress = (a: string) => /^addr1[02-9ac-hj-np-z]{50,}$/.test(a.trim());
-export const MAINNET_ADDRESS_TEXT = "That's a real-money (mainnet) address. This test version pays test-network addresses only: ask for their Preprod address (it starts with addr_test1).";
+export const MAINNET_ADDRESS_TEXT = "That's a mainnet address. PayDay runs on Preprod: ask for their Preprod address (it starts with addr_test1).";

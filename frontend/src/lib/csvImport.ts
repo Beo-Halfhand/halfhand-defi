@@ -270,7 +270,7 @@ export function importRows(text: string, token: Token, existing: Row[], now = Da
             ? `${who}: ${MAINNET_ADDRESS_TEXT}`
             : first
               ? `${who}: this wallet is already ${lineOf.has(first.key) ? `on row ${lineOf.get(first.key)}` : "on the form"}.`
-              : `${who}: ${quoteShort(a)} isn't a wallet address on the test network. It starts with addr_test1.`,
+              : `${who}: ${quoteShort(a)} isn't a wallet address on Preprod. It starts with addr_test1.`,
       );
     }
     if (e.amount && moneyMismatch(row, token))

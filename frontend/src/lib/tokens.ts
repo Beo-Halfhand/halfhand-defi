@@ -26,8 +26,8 @@ export function usdmToken(cfg: { unit: string; decimals: number; ticker: string 
   if (!cfg || !cfg.unit) return null;
   return {
     id: "usdm",
-    label: isTest ? "US dollars (USDM, test version)" : "US dollars (USDM)",
-    blurb: isTest ? "Moneta's USDM, test version on Preprod (tUSDM). Get some from Moneta's test airdrop." : "Moneta's USDM: $1 stays $1.",
+    label: isTest ? "US dollars (USDM, on Preprod)" : "US dollars (USDM)",
+    blurb: isTest ? "Moneta's USDM on Preprod (tUSDM). Get some from Moneta's airdrop." : "Moneta's USDM: $1 stays $1.",
     unit: cfg.unit,
     decimals: cfg.decimals,
     dollars: true,
@@ -43,8 +43,8 @@ export const TOKENS: Token[] = [
   {
     id: "usdcx",
     // On preprod the demo pays in a test dollar we minted; mainnet pays in USDCx.
-    label: __DOLLAR_IS_TEST__ ? "US dollars (pdUSD, PayDay test dollar)" : "US dollars (USDCx)",
-    blurb: __DOLLAR_IS_TEST__ ? "Test dollars for the demo. On mainnet: USDCx." : "A digital dollar: $1 stays $1.",
+    label: __DOLLAR_IS_TEST__ ? "US dollars (pdUSD, PayDay demo dollar)" : "US dollars (USDCx)",
+    blurb: __DOLLAR_IS_TEST__ ? "The demo's own dollar on Preprod. It can't be exchanged for US dollars. On mainnet: USDCx." : "A digital dollar: $1 stays $1.",
     unit: __USDCX_UNIT__,
     decimals: 6,
     dollars: true,

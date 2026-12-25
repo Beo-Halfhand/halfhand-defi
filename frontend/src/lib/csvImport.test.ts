@@ -77,13 +77,13 @@ describe("a good file", () => {
 describe("bad rows: nothing is imported, each problem named by row", () => {
   it("a bad address", () => {
     expect(errorsOf(csv(HEADER, line(1), line(2, { address: "addr_test1qqq-not-real" }), line(3)))).toEqual([
-      'Row 3 (Person 2): "addr_test1qqq-not-real" isn\'t a wallet address on the test network. It starts with addr_test1.',
+      'Row 3 (Person 2): "addr_test1qqq-not-real" isn\'t a wallet address on Preprod. It starts with addr_test1.',
     ]);
   });
 
-  it("a real-money address is named as one", () => {
+  it("a mainnet address is named as one", () => {
     const mainnet = "addr1" + "q".repeat(58);
-    expect(errorsOf(csv(HEADER, line(1, { address: mainnet })))[0]).toMatch(/^Row 2 \(Person 1\): That's a real-money \(mainnet\) address/);
+    expect(errorsOf(csv(HEADER, line(1, { address: mainnet })))[0]).toMatch(/^Row 2 \(Person 1\): That's a mainnet address/);
   });
 
   it("a bad amount, a zero amount and a missing one", () => {

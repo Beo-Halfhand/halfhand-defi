@@ -406,7 +406,7 @@ export class PaydayContract {
 
     const { utxos } = await this.builder.readPayer(this.wallet);
     const seed = utxos[0];
-    if (!seed) throw new Error("This wallet is empty. Add some test ADA first.");
+    if (!seed) throw new Error("This wallet is empty. Add some tADA first.");
     const name = potTokenName(seed.txHash, seed.outputIndex);
     const potId = this.scripts.paydayHash + name;
     const value: Record<string, bigint> = { [potId]: 1n };

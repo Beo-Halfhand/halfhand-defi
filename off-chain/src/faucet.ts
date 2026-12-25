@@ -1,4 +1,4 @@
-// The preprod demo's test-dollar faucet (Node only): "Get 1,000 test dollars".
+// The preprod demo's demo-dollar faucet (Node only): "Get 1,000 demo dollars".
 //
 // The app's server mints pdUSD from the deploy key (the token's issuer) to a
 // wallet that asks. Rules:
@@ -47,12 +47,12 @@ export function faucetSettings(env: Env = process.env): { ok: true; dailyMax: nu
 /** The wallet behind a preprod address: its payment key hash (or script hash). Throws a plain message. */
 export function walletOf(address: string): string {
   const a = address.trim();
-  if (!/^addr_test1[02-9ac-hj-np-z]{50,}$/.test(a)) throw new Error("That isn't a wallet address on the test network. It starts with addr_test1.");
+  if (!/^addr_test1[02-9ac-hj-np-z]{50,}$/.test(a)) throw new Error("That isn't a wallet address on Preprod. It starts with addr_test1.");
   let parts: ReturnType<typeof deserializeAddress>;
   try {
     parts = deserializeAddress(a);
   } catch {
-    throw new Error("That isn't a wallet address on the test network. It starts with addr_test1.");
+    throw new Error("That isn't a wallet address on Preprod. It starts with addr_test1.");
   }
   const id = parts.pubKeyHash || parts.scriptHash;
   if (!id) throw new Error("That address has no wallet key.");
@@ -61,7 +61,7 @@ export function walletOf(address: string): string {
 
 export const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-/** Who got test dollars today: wallet → mint tx ("pending" while it is being sent). */
+/** Who got demo dollars today: wallet → mint tx ("pending" while it is being sent). */
 type Log = { day: string; wallets: Record<string, string> };
 
 function loadLog(path: string): Log | null {
@@ -86,7 +86,7 @@ export type FaucetResult = { ok: true; txHash: string; dollars: number } | { ok:
 export type Faucet = { request: (address: string) => Promise<FaucetResult> };
 
 /**
- * The faucet's rules around a `mint(to)` that sends the test dollars and
+ * The faucet's rules around a `mint(to)` that sends the demo dollars and
  * resolves with the tx hash once it has landed. Requests run one at a time.
  * `logPath` keeps today's wallets across restarts.
  */
@@ -105,10 +105,10 @@ export function createFaucet(opts: { mint: (to: string) => Promise<string>; dail
     const stored = loadLog(opts.logPath);
     const log: Log = stored && stored.day === day ? stored : { day, wallets: {} };
     if (log.wallets[wallet]) {
-      return { ok: false, status: 429, message: "This wallet already got test dollars today. Try again tomorrow (the day turns over at midnight UTC)." };
+      return { ok: false, status: 429, message: "This wallet already got demo dollars today. Try again tomorrow (the day turns over at midnight UTC)." };
     }
     if (Object.keys(log.wallets).length >= opts.dailyMax) {
-      return { ok: false, status: 429, message: "The faucet has given out all of today's test dollars. Try again tomorrow." };
+      return { ok: false, status: 429, message: "The faucet has given out all of today's demo dollars. Try again tomorrow." };
     }
     log.wallets[wallet] = "pending";
     saveLog(opts.logPath, log);
@@ -121,7 +121,7 @@ export function createFaucet(opts: { mint: (to: string) => Promise<string>; dail
       delete log.wallets[wallet];
       saveLog(opts.logPath, log);
       opts.onError?.(e);
-      return { ok: false, status: 502, message: "The faucet couldn't send test dollars just now. Try again in a minute." };
+      return { ok: false, status: 502, message: "The faucet couldn't send demo dollars just now. Try again in a minute." };
     }
   }
 
@@ -171,11 +171,11 @@ export async function preprodMinter(pdusd: PdusdRecord, dollarsUnits = FAUCET_UN
   };
 }
 
-/** The faucet's HTTP answer: GET says whether it is on; POST { address } asks for test dollars. */
+/** The faucet's HTTP answer: GET says whether it is on; POST { address } asks for demo dollars. */
 export async function faucetHttp(method: string, body: string, faucet: Faucet | null): Promise<{ status: number; json: unknown }> {
   if (method === "GET") return { status: 200, json: faucet ? { enabled: true, dollars: FAUCET_DOLLARS } : { enabled: false } };
   if (method !== "POST") return { status: 405, json: { message: "Use GET or POST." } };
-  if (!faucet) return { status: 404, json: { message: "The test-dollar faucet is off on this server." } };
+  if (!faucet) return { status: 404, json: { message: "The demo-dollar faucet is off on this server." } };
   let address = "";
   try {
     address = String(JSON.parse(body)?.address ?? "");

@@ -64,8 +64,8 @@ export async function checkPreprod(
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const id = await wallet.getNetworkId();
   if (id === 1)
-    return { ok: false, reason: "Your wallet is set to real money (Mainnet). PayDay is in test mode for now: switch your wallet to the Preprod test network, then connect again." };
-  if (id !== 0) return { ok: false, reason: "Your wallet is on a network PayDay doesn't know. Switch it to the Preprod test network, then connect again." };
+    return { ok: false, reason: "Your wallet is set to Mainnet. PayDay runs on Preprod, the step before mainnet: switch your wallet to Preprod, then connect again." };
+  if (id !== 0) return { ok: false, reason: "Your wallet is on a network PayDay doesn't know. Switch it to Preprod, then connect again." };
 
   const waits = o.waits ?? NETWORK_RECHECK_MS;
   for (let round = 0; ; round++) {
@@ -74,7 +74,7 @@ export async function checkPreprod(
     if (sample.length === 0) return { ok: true }; // empty wallet: nothing to compare yet
     for (const hash of sample) if ((await get(`txs/${hash}`)) !== null) return { ok: true };
     if (round >= waits.length)
-      return { ok: false, reason: "Your wallet is on a different test network. Switch it to Preprod, then connect again." };
+      return { ok: false, reason: "Your wallet is on a different network. Switch it to Preprod, then connect again." };
     await sleep(waits[round]);
   }
 }

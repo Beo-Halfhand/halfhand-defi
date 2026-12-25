@@ -26,7 +26,7 @@ describe("test-dollar faucet (browser side)", () => {
   });
 
   it("shows the server's plain reason when it says no", async () => {
-    await expect(getTestDollars("a", reply(429, { message: "This wallet already got test dollars today." }))).rejects.toThrow("This wallet already got test dollars today.");
+    await expect(getTestDollars("a", reply(429, { message: "This wallet already got demo dollars today." }))).rejects.toThrow("This wallet already got demo dollars today.");
     await expect(getTestDollars("a", reply(502, "Bad gateway"))).rejects.toThrow("The faucet didn't answer. Try again in a minute.");
   });
 });

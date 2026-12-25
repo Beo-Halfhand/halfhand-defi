@@ -77,7 +77,7 @@ describe("sign-in: one button per wallet", () => {
 describe("sign-in: the network check reads more than one coin, and gives the provider time (Preprod bot run 25, 12-12)", () => {
   const coin = (h: string) => ({ input: { txHash: h.repeat(64), outputIndex: 0 }, output: { address: "", amount: [] } });
   const preprod = (coins: string[]) => ({ getNetworkId: async () => 0, getUtxos: async () => coins.map(coin) }) as never;
-  const DIFFERENT = { ok: false, reason: "Your wallet is on a different test network. Switch it to Preprod, then connect again." };
+  const DIFFERENT = { ok: false, reason: "Your wallet is on a different network. Switch it to Preprod, then connect again." };
 
   it("the newest coin's tx isn't readable yet, an older one is: Preprod", async () => {
     const asked: string[] = [];

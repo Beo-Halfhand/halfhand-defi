@@ -1,6 +1,6 @@
 # Security
 
-Threats to the Payday validators (`on-chain/validators/payday.ak`,
+Threats to the PayDay validators (`on-chain/validators/payday.ak`,
 `on-chain/validators/payday_settings.ak`), one line each: the threat, the check
 that blocks it, and the test in `on-chain/validators/payday.test.ak` that shows
 the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
@@ -21,7 +21,7 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 | Forged or missing fee settings (e.g. 0% fee) | Settings read only from a reference input holding the NFT of the `settings_policy` **parameter** | `claim_fake_fee_settings_fails`, `claim_fee_settings_missing_fails` |
 | Protocol raises the fee to confiscate payroll | `fee_bps <= 500` enforced on settings write and again on read | `fee_settings_reject_over_cap`, `claim_fee_settings_over_cap_fails` |
 | Protocol changes the fee with no notice | Fee settings refuse any `apply_delay` under one day | `fee_settings_with_short_delay_fails`, `fee_change_proposal_with_a_day_notice` |
-| Protocol closes the fee settings, freezing every claim and so every pot's earned pay | Payday's settings validator never allows `Close` (the library rule alone would) | `fee_settings_cannot_be_closed_fails`, `library_settings_close_would_pass` |
+| Protocol closes the fee settings, freezing every claim and so every pot's earned pay | PayDay's settings validator never allows `Close` (the library rule alone would) | `fee_settings_cannot_be_closed_fails`, `library_settings_close_would_pass` |
 | Payee list changed without team quorum | Add/cancel/remove/withdraw/team change need N-of-M (`checks.members_signed`) | `add_payee_without_quorum_fails`, `cancel_without_quorum_fails`, `remove_payee_without_quorum_fails`, `withdraw_without_quorum_fails` |
 | Datum tampering inside an allowed action | Continuation datum must equal the exact expected datum | `claim_raises_own_salary_fails`, `claim_replaces_team_fails`, `add_payee_and_edit_another_fails`, `top_up_that_edits_payroll_fails`, `withdraw_and_rewrite_payroll_fails` |
 | Claim takes more than amount + fee out of the pot | Pot may lose at most `amount + fee` of its unit and nothing else | `claim_takes_extra_from_pot_fails` |
@@ -33,8 +33,8 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 | Team adds a payee (backdated, or with a 1 ms period and a huge salary) who then takes pay others already earned | New payees start at or after the upper bound, and **seniority**: a claim must leave in the pot what every earlier payee is owed (with capped fee) at the upper bound | `add_payee_backdated_fails`, `sock_puppet_drains_earned_pay_fails`, `new_payee_claims_above_senior_reserve` |
 | Earned pay stuck forever because a payee can't claim (lost key, broken script) | A team quorum can push that payee's earned pay to the payee's own address, after which the pot can be settled and closed | `team_pushes_pay_to_payee` |
 | Team takes everything by dropping the NFT | Every non-close action needs one continuation with the NFT; close needs the burn and quorum | `withdraw_everything_by_dropping_nft_fails`, `close_without_burning_nft_fails` |
-| Double satisfaction across two pots | Exactly one input at the Payday script per transaction | `claim_from_two_pots_at_once_fails` |
-| Spending a fake pot (no NFT) at the script address | The spent UTxO must hold exactly one token of the Payday policy | `spend_utxo_without_pot_nft_fails` |
+| Double satisfaction across two pots | Exactly one input at the PayDay script per transaction | `claim_from_two_pots_at_once_fails` |
+| Spending a fake pot (no NFT) at the script address | The spent UTxO must hold exactly one token of the PayDay policy | `spend_utxo_without_pot_nft_fails` |
 | Forged pot NFT or second NFT | One-shot mint: seed spent, name derived from the seed, quantity 1 | `create_without_seed_fails`, `create_two_nfts_fails`, `create_wrong_nft_name_fails` |
 | Pot created already "claimed" or otherwise malformed | Create requires fresh payees and valid unit; add requires fresh payee | `create_with_preclaimed_payee_fails`, `add_payee_with_preclaimed_balance_fails`, `add_payee_zero_period_fails`, `create_paying_in_pot_nfts_fails` |
 | Pot locked forever by an unreachable threshold | Threshold must be reachable and the team must sign at create and on every team change | `create_with_unreachable_threshold_fails`, `update_team_unreachable_threshold_fails`, `update_team_new_team_not_signing_fails` |
@@ -43,7 +43,7 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 | Payee or member list grows until the pot can't be spent | At most 30 payees and 20 team members; a claim on a full pot uses ~16% of the tx memory budget | `add_payee_over_cap_fails`, `claim_last_payee_of_full_pot`, `create_with_too_many_members_fails` |
 | Pot redirected to an attacker's stake key (whoever builds a claim, top-up or any other spend collects the pot's staking rewards) | Every spend that keeps the pot alive goes through `expect_continuation`, which requires `cont.address == own_output.address` (`payday.ak`): payment and stake credential both. Close leaves no pot. | `claim_moves_pot_stake_credential_fails`, and for each of claim, top-up, withdraw, cancel, remove, add payee and team change: `*_hijacks_pot_stake_fails`, `*_swaps_pot_stake_fails`, `*_strips_pot_stake_fails`, with `staked_pot_*_keeps_stake` showing a staked pot still works |
 | Outsiders tie up the pot with empty top-ups | Top-up needs a team member's signature and must add pay units | `top_up_by_outsider_fails`, `top_up_of_nothing_fails` |
-| Payee set to the pot itself | Payee addresses may not be the Payday script | `add_payee_paying_into_pot_fails` |
+| Payee set to the pot itself | Payee addresses may not be the PayDay script | `add_payee_paying_into_pot_fails` |
 
 ## Known limits (accepted)
 
@@ -54,7 +54,7 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
 - **Future pay is the team's promise, not the contract's.** A quorum can cancel
   a payee (pay stops from now on), withdraw anything not yet earned, or add a
   payee whose future pay competes with others' future pay. The app should
-  alert payees when the payroll changes.
+  alert payees when the payroll changes (not built yet).
 - **Pushed pay goes where the payee said.** A team push pays the payee's
   address exactly. If that address is a script that needs a particular datum,
   or a key the payee has lost, the money still leaves the pot and counts as
@@ -80,7 +80,7 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
   control ahead of a member with a future start and a very high rate, and it
   would empty the pot after its start with no Withdraw. Withdraw itself always
   leaves all earned pay. The app's My pay tells each member how many people
-  are paid ahead of them on each payroll. After the hackathon: pay by when the
+  are paid ahead of them on each payroll. Not built yet: pay by when the
   pay was earned rather than by list position, or cap a new payee's rate
   against the balance.
 - **The fee settings don't check the fee address's shape.** The settings
@@ -91,8 +91,8 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
   again. Today every settings datum this repo writes is checked first
   (`deploy/src/feeAddress.ts`, copied in `off-chain/src/payday/feeAddress.ts`;
   tests in `deploy/test/plan.test.ts` and `off-chain/src/payday/feeAddress.test.ts`),
-  and one key holds both propose and apply. Contract fix, after the
-  hackathon (it changes the settings script, so it means a redeploy): check
+  and one key holds both propose and apply. Contract fix, not made
+  yet (it changes the settings script, so it means a redeploy): check
   the address in `fee_settings_valid` (`payday_settings.ak`): payment hash 28
   bytes, inline stake hash 28 bytes, no pointer.
 - **Validators are unaudited**, and so is ContractsLibrary v0.2.0, which the

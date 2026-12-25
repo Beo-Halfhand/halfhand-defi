@@ -1,10 +1,10 @@
-// "Get 1,000 test dollars": the preprod demo's faucet, served by the app's own
+// "Get 1,000 demo dollars": the preprod demo's faucet, served by the app's own
 // server at /faucet (off unless the operator turns it on). The server mints
 // pdUSD from its issuer key; the browser only sends the wallet's address.
 
 type Fetch = typeof fetch;
 
-/** Whether this server gives out test dollars, and how many. Anything unexpected means no. */
+/** Whether this server gives out demo dollars, and how many. Anything unexpected means no. */
 export async function faucetStatus(fetchFn: Fetch = fetch): Promise<{ enabled: boolean; dollars: number }> {
   try {
     const r = await fetchFn("/faucet", { headers: { accept: "application/json" } });
@@ -16,7 +16,7 @@ export async function faucetStatus(fetchFn: Fetch = fetch): Promise<{ enabled: b
   }
 }
 
-/** Ask for test dollars for this address. Resolves with the mint tx once it has landed; throws the server's plain message. */
+/** Ask for demo dollars for this address. Resolves with the mint tx once it has landed; throws the server's plain message. */
 export async function getTestDollars(address: string, fetchFn: Fetch = fetch): Promise<string> {
   let r: Response;
   try {

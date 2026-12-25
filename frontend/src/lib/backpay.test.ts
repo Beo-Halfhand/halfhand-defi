@@ -58,7 +58,7 @@ describe("back pay when a payroll is set up", () => {
 
   it("checks the list again before signing: address, duplicates, amount, the 90-day cap, team size", () => {
     expect(setupPeopleError([person()], NOW)).toBeNull();
-    expect(setupPeopleError([person({ address: "addr1qxyz" })], NOW)).toMatch(/isn't on the test network/);
+    expect(setupPeopleError([person({ address: "addr1qxyz" })], NOW)).toMatch(/isn't on Preprod/);
     expect(setupPeopleError([person(), person({ name: "Luis" })], NOW)).toMatch(/Luis's wallet is on the list twice/);
     expect(setupPeopleError([person({ amount: 0n })], NOW)).toMatch(/amount above zero/);
     expect(setupPeopleError([person({ start: dayStart("2026-09-10") })], NOW)).toMatch(/more than 90 days back/);

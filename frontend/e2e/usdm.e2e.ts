@@ -108,8 +108,8 @@ test("Set up offers USDM next to pdUSD (still first) and ADA", async ({ page }) 
   await page.getByRole("button", { name: /new payroll|set up payroll/i }).first().click();
   const choices = page.locator('input[name="token"]');
   await expect(choices).toHaveCount(3);
-  await expect(page.getByText("US dollars (pdUSD, PayDay test dollar)")).toBeVisible();
-  await expect(page.getByText("US dollars (USDM, test version)")).toBeVisible();
-  await expect(page.getByText(/test version on Preprod \(tUSDM\)/)).toBeVisible();
+  await expect(page.getByText("US dollars (pdUSD, PayDay demo dollar)")).toBeVisible();
+  await expect(page.getByText("US dollars (USDM, on Preprod)")).toBeVisible();
+  await expect(page.getByText(/USDM on Preprod \(tUSDM\)/)).toBeVisible();
   await expect(choices.first()).toBeChecked();
 });

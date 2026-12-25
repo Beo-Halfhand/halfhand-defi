@@ -50,7 +50,7 @@ describe("the build's USDM is the token on chain", () => {
     expect(t.dollars).toBe(true);
     expect(tokenByUnit(file.unit)).toBe(t);
     expect(t.label).toMatch(/USDM/);
-    expect(t.blurb).toMatch(/test version on Preprod/);
+    expect(t.blurb).toMatch(/USDM on Preprod/);
   });
 
   it("pdUSD stays, first (the default), and ADA last", () => {

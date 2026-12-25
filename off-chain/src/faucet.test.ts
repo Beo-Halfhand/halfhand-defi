@@ -62,7 +62,7 @@ describe("faucet settings", () => {
 });
 
 describe("the faucet", () => {
-  it("sends 1,000 test dollars (6 decimals, like USDC)", async () => {
+  it("sends 1,000 demo dollars (6 decimals, like USDC)", async () => {
     expect(FAUCET_UNITS).toBe(1_000_000_000n);
     const { faucet, minted } = setup();
     expect(await faucet.request(ALICE)).toEqual({ ok: true, txHash: "tx1", dollars: 1000 });
@@ -72,7 +72,7 @@ describe("the faucet", () => {
   it("once per wallet per UTC day: the same key with another stake part counts as the same wallet", async () => {
     const { faucet, minted, later } = setup();
     await faucet.request(ALICE);
-    expect(await faucet.request(ALICE)).toMatchObject({ ok: false, status: 429, message: expect.stringMatching(/already got test dollars today/) });
+    expect(await faucet.request(ALICE)).toMatchObject({ ok: false, status: 429, message: expect.stringMatching(/already got demo dollars today/) });
     expect(await faucet.request(ALICE_OTHER_STAKE)).toMatchObject({ ok: false, status: 429 });
     expect((await faucet.request(BOB)).ok).toBe(true);
     later(4 * 3_600_000 + 1); // 00:00:00.001 UTC, the next day
@@ -93,7 +93,7 @@ describe("the faucet", () => {
   it("stops at the daily cap", async () => {
     const { faucet } = setup({ dailyMax: 1 });
     await faucet.request(ALICE);
-    expect(await faucet.request(BOB)).toMatchObject({ ok: false, status: 429, message: expect.stringMatching(/all of today's test dollars/) });
+    expect(await faucet.request(BOB)).toMatchObject({ ok: false, status: 429, message: expect.stringMatching(/all of today's demo dollars/) });
   });
 
   it("refuses anything but a preprod wallet address, without minting", async () => {
@@ -114,7 +114,7 @@ describe("the faucet", () => {
       },
     });
     const r = await faucet.request(ALICE);
-    expect(r).toEqual({ ok: false, status: 502, message: "The faucet couldn't send test dollars just now. Try again in a minute." });
+    expect(r).toEqual({ ok: false, status: 502, message: "The faucet couldn't send demo dollars just now. Try again in a minute." });
     fail = false;
     expect(await faucet.request(ALICE)).toEqual({ ok: true, txHash: "txOK", dollars: 1000 });
   });

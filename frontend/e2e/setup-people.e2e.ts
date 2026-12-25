@@ -93,7 +93,7 @@ test("Demo A: a refused import holds Create; then 5 listed before signing, 5 on 
   await form(page).getByRole("textbox", { name: /^Team name/ }).fill("Demo A");
 
   // tUSDM picked, the file has a pdUSD row: refused, and the message says why in money terms.
-  await money(page, /USDM, test version/).click();
+  await money(page, /USDM, on Preprod/).click();
   const box = await importFile(page);
   await expect(box.locator(".notice-error")).toContainText('Row 5 (Kai Brooks): "8 pdUSD" is in pdUSD, but this payroll pays in tUSDM.');
 
@@ -105,7 +105,7 @@ test("Demo A: a refused import holds Create; then 5 listed before signing, 5 on 
   expect(ledger.submitted).toEqual([]);
 
   // Pick pdUSD and import again: all five, listed before signing with their money.
-  await money(page, /pdUSD, PayDay test dollar/).click();
+  await money(page, /pdUSD, PayDay demo dollar/).click();
   await importFile(page);
   await expect(box.locator(".notice-ok")).toContainText("Added 5 team members");
   await expect(form(page).getByTestId("import-held")).toHaveCount(0);
@@ -137,7 +137,7 @@ test("switching money after an import: the row that named pdUSD stops Create", a
   await expect(form(page).getByTestId("approver-preview")).toBeVisible({ timeout: 15_000 });
   await form(page).getByRole("textbox", { name: /^Team name/ }).fill("Demo A");
   await importFile(page);
-  await money(page, /USDM, test version/).click();
+  await money(page, /USDM, on Preprod/).click();
   await form(page).getByRole("button", { name: "Create payroll" }).click();
   await expect(form(page).locator(".person-row").nth(3)).toContainText("Your spreadsheet gave this amount in pdUSD; this payroll pays in tUSDM.");
   await expect(form(page).getByTestId("will-add")).toContainText("Fix the team members above");
@@ -153,7 +153,7 @@ test("New payroll starts at pdUSD, whatever the open payroll pays in; an empty f
   await signedIn(page, { usdmPayroll: record.pot.policyId + "0f".repeat(32) });
   await expect(page.getByTestId("tile-balance")).toContainText("Balance (tUSDM)", { timeout: 15_000 });
   await page.getByTestId("new-payroll").click();
-  await expect(money(page, /pdUSD, PayDay test dollar/).locator("input")).toBeChecked();
+  await expect(money(page, /pdUSD, PayDay demo dollar/).locator("input")).toBeChecked();
   await expect(form(page).getByTestId("will-add")).toContainText("No team members will be added now.");
   expect(errors).toEqual([]);
 });

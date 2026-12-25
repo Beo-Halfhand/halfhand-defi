@@ -57,6 +57,6 @@ export function lowAdaText(walletLovelace: bigint | null | undefined, feeAda: bi
   return (
     `Collecting needs about ${whole(need)} ADA in this wallet, and it has ${(Number(walletLovelace) / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 2 })} ADA. ` +
     `Cardano wallets keep 5 ADA aside as a safety deposit ("collateral") for payroll transactions, and each payment carries a little ADA plus the network fee. ` +
-    `Get some ADA into this wallet first (a test-ADA faucet on Preprod), then collect.`
+    `Get some ADA into this wallet first (the Cardano faucet has it for Preprod), then collect.`
   );
 }

@@ -67,7 +67,7 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
 
   await page.goto("/");
   // The bundle pays in the test dollar this test's payroll uses.
-  await expect(page.getByText("US dollars (pdUSD, PayDay test dollar)")).toBeVisible();
+  await expect(page.getByText("US dollars (pdUSD, PayDay demo dollar)")).toBeVisible();
   await page.getByRole("button", { name: "Test wallet" }).click();
 
   // Header: the connected address (short) and the chain's balance.

@@ -17,6 +17,7 @@ import MyPayScreen from "./screens/MyPay";
 import PayrollScreen from "./screens/Payroll";
 import { Wordmark } from "./brand";
 import { PayrollBar } from "./PayrollBar";
+import { SiteMenu, Support } from "./SiteMenu";
 import { Details, Notice, Progress, SwitchAccountsHelp } from "./ui";
 
 type Tab = "payroll" | "pay" | "history";
@@ -54,7 +55,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
-  // "Get test money" shows only when the wallet itself also says 0 ADA: a failed chain read
+  // "Get funds for Preprod" shows only when the wallet itself also says 0 ADA: a failed chain read
   // comes back as 0/0/0 with no error (Mesh's fetchAddressUTxOs returns [] on any error).
   const [walletEmpty, setWalletEmpty] = useState(false);
   const { pending, unsure, version, outcome, fresh } = useSync();
@@ -207,8 +208,9 @@ export default function App() {
                 </span>
               </div>
             )}
-            <span className="badge" title={__PAYDAY_DEVNET__ ? "A local test chain on this machine. Test money only." : "Cardano Preprod test network. Test money only."}>{__PAYDAY_DEVNET__ ? "Local devnet" : "Test mode"}</span>
+            <span className="badge" title={__PAYDAY_DEVNET__ ? "A local chain on this machine." : "Cardano's Preprod, the step before mainnet."}>{__PAYDAY_DEVNET__ ? "Local devnet" : "Preprod"}</span>
           </div>
+          <SiteMenu />
         </div>
       </header>
 
@@ -236,7 +238,7 @@ export default function App() {
         )}
         {providerOk === false && (
           <Notice tone="error">
-            Setup needed: the network connection isn't the Preprod test network. Check the key in <code>.env</code>, then restart <code>just frontend</code>.
+            Setup needed: the network connection isn't Preprod. Check the key in <code>.env</code>, then restart <code>just frontend</code>.
           </Notice>
         )}
         {pending && !unsure && (
@@ -256,7 +258,7 @@ export default function App() {
         {!pending && outcome && <OutcomeNotice outcome={outcome} />}
         {demoMode && <Notice tone="warn">Example data. These people and payments aren't real.</Notice>}
         {launching && !demoMode && (
-          <Notice tone="info">PayDay is launching on the test network. Payments switch on in a minute or two; restart the app then.</Notice>
+          <Notice tone="info">PayDay is launching on Preprod. Payments switch on in a minute or two; restart the app then.</Notice>
         )}
         {!paymentsLive && !launching && !demoMode && (
           <Notice tone="info">Payments aren't switched on yet. You can try every screen; nothing is sent.</Notice>
@@ -311,10 +313,10 @@ export default function App() {
                       <a href={l.url} target="_blank" rel="noreferrer">{l.name}</a>
                     </span>
                   ))}
-                  , set it to the Preprod test network, then reload this page.
+                  , set it to Preprod, then reload this page.
                 </p>
               )}
-              <p className="muted small">PayDay is in test mode: it uses free test money.</p>
+              <p className="muted small">PayDay runs on Cardano's Preprod, the step before mainnet.</p>
               <TestMoney />
             </>
           )}
@@ -356,20 +358,21 @@ export default function App() {
         {tab === "history" && <History conn={conn} />}
       </main>
 
+      <Support />
       <footer className="foot muted small">
         <strong>Built on Cardano</strong>
-        <span>{__PAYDAY_DEVNET__ ? "A local test chain on this machine. No real money moves." : "Test mode on the Cardano Preprod network. No real money moves."}</span>
+        <span>{__PAYDAY_DEVNET__ ? "On a local chain on this machine." : "On Cardano's Preprod, the step before mainnet."}</span>
       </footer>
     </div>
   );
 }
 
-/** Where to get test money: links out to the official Cardano testnet faucet and Moneta. PayDay gives out none itself. */
+/** Where to get tADA and tUSDM: links out to the official Cardano testnet faucet and Moneta. PayDay gives out none itself. */
 function TestMoney() {
   const usdm = TOKENS.some((t) => t.id === "usdm");
   return (
     <p className="muted small test-money" data-testid="test-money">
-      <strong>Get test money</strong> (free, Preprod test network only):{" "}
+      <strong>Get funds for Preprod</strong> (free):{" "}
       <a href={FAUCET_URL} target="_blank" rel="noopener noreferrer">tADA from the Cardano testnet faucet</a> (choose Preprod)
       {usdm && (
         <>
