@@ -7,6 +7,7 @@
 // script) comes from fixtures/preprod-chain.json, recorded read-only from
 // preprod. Nothing here reaches a real network.
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,6 +40,8 @@ export class FakeLedger {
   utxos = new Map<string, BfUtxo>();
   landed = new Map<string, { block: string; size: number }>();
   submitted: string[] = [];
+  /** What each transaction sent here spent and made, for its history. */
+  private io = new Map<string, { inputs: BfUtxo[]; outputs: BfUtxo[]; time: number }>();
   /** Paths the page asked for that nobody answers: a test fails on any. */
   missing: string[] = [];
   /**
@@ -49,6 +52,8 @@ export class FakeLedger {
   readLag = new Map<string, number>();
   private stale = new Map<string, { until: number; utxos: BfUtxo[] }>();
   private height = 4_500_000;
+  /** Coins spent by a transaction that was taken but hasn't landed yet: a node refuses a second one that spends them. */
+  private spending = new Set<string>();
 
   constructor(private landAfterMs = 4_000) {
     // PayDay's fee settings and reference script, as on preprod.
@@ -66,6 +71,14 @@ export class FakeLedger {
     return [...this.utxos.values()].filter((u) => u.address === address && (!unit || u.amount.some((a) => a.unit === unit)));
   }
 
+  /** The coins a transaction spends that the ledger doesn't have (or that one on its way already spends), as a node names them. */
+  refusal(cborHex: string): string | null {
+    const spent = deserializeTx(cborHex).body().inputs().values().map((i) => [String(i.transactionId()), Number(i.index())] as const);
+    const bad = spent.filter(([h, i]) => !this.utxos.has(`${h}#${i}`) || this.spending.has(`${h}#${i}`));
+    if (bad.length === 0) return null;
+    return `{"error":"ShelleyTxValidationError ShelleyBasedEraConway (ApplyTxError (ConwayUtxowFailure (UtxoFailure (BadInputsUTxO (fromList [${bad.map(([h, i]) => `TxIn (TxId {unTxId = SafeHash \\"${h}\\"}) (TxIx {unTxIx = ${i}})`).join(",")}]))) :| []))"}`;
+  }
+
   /** Take a signed transaction; it lands (inputs spent, outputs added) after the delay. */
   submit(cborHex: string): string {
     const tx = deserializeTx(cborHex);
@@ -73,6 +86,7 @@ export class FakeLedger {
     const hash = resolveTxHash(cborHex);
     this.submitted.push(hash);
     const spent = body.inputs().values().map((i) => `${i.transactionId()}#${Number(i.index())}`);
+    for (const k of spent) this.spending.add(k);
     const outputs: BfUtxo[] = body.outputs().map((o, i) => {
       const amount = [{ unit: "lovelace", quantity: o.amount().coin().toString() }];
       for (const [id, q] of o.amount().multiasset() ?? new Map()) amount.push({ unit: String(id), quantity: q.toString() });
@@ -91,11 +105,32 @@ export class FakeLedger {
     setTimeout(() => {
       for (const [addr, ms] of this.readLag) this.stale.set(addr, { until: Date.now() + ms, utxos: this.at(addr) });
       const block = (++this.height).toString(16).padStart(64, "0");
-      for (const k of spent) this.utxos.delete(k);
+      this.io.set(hash, { inputs: spent.map((k) => this.utxos.get(k)!), outputs, time: Math.floor(Date.now() / 1000) });
+      for (const k of spent) {
+        this.utxos.delete(k);
+        this.spending.delete(k);
+      }
       for (const o of outputs) this.utxos.set(`${hash}#${o.output_index}`, { ...o, block });
       this.landed.set(hash, { block, size: cborHex.length / 2 });
     }, this.landAfterMs);
     return hash;
+  }
+
+  /** The same answers over HTTP, for the library outside a browser (someone with code instead of the app). */
+  async listen(): Promise<{ url: string; close: () => void }> {
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const route = {
+          request: () => ({ url: () => `http://x${req.url}`, method: () => req.method ?? "GET", postDataBuffer: () => Buffer.concat(chunks) }),
+          fulfill: async (o: { status?: number; body: string }) => void res.writeHead(o.status ?? 200, { "content-type": "application/json" }).end(o.body),
+        };
+        void this.answer(route as unknown as Route);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, close: () => server.close() };
   }
 
   /** Answer the page's /chain/... calls. */
@@ -114,7 +149,10 @@ export class FakeLedger {
     if (req.method() === "POST" && path === "tx/submit") {
       const bytes = req.postDataBuffer();
       if (!bytes) return json({ status_code: 400, error: "Bad Request", message: "no body" }, 400);
-      return json(this.submit(bytes.toString("hex")));
+      const cbor = bytes.toString("hex");
+      const no = this.refusal(cbor);
+      if (no) return json({ status_code: 400, error: "Bad Request", message: no }, 400);
+      return json(this.submit(cbor));
     }
     if (path !== "utxos" && path in FIXTURES) return json(FIXTURES[path]);
 
@@ -131,11 +169,17 @@ export class FakeLedger {
     }
     m = path.match(/^txs\/([0-9a-f]{64})\/utxos$/);
     if (m && this.landed.has(m[1])) {
-      const outputs = [...this.utxos.values()].filter((u) => u.tx_hash === m![1]);
-      return json({ hash: m[1], inputs: [], outputs });
+      const io = this.io.get(m[1]);
+      return json({ hash: m[1], inputs: io?.inputs ?? [], outputs: io?.outputs ?? [...this.utxos.values()].filter((u) => u.tx_hash === m![1]) });
     }
     if (m || /^txs\/[0-9a-f]{64}$/.test(path)) return notFound(); // not landed yet
-    if (/^assets\/[0-9a-f]+\/(transactions|history|addresses)$/.test(path)) return json([]); // payment history: none here
+    m = path.match(/^assets\/([0-9a-f]+)\/transactions$/);
+    if (m) {
+      // The payroll's history: what was sent here and carried its NFT, newest first.
+      const rows = [...this.io].filter(([, x]) => x.outputs.some((o) => o.amount.some((a) => a.unit === m![1])));
+      return json(page > 1 ? [] : rows.reverse().map(([hash, x]) => ({ tx_hash: hash, tx_index: 0, block_height: this.height, block_time: x.time })));
+    }
+    if (/^assets\/[0-9a-f]+\/(history|addresses)$/.test(path)) return json([]);
     // The newest block, 30 s behind the clock (blocks are ~20 s apart on preprod): a claim's window opens at it.
     if (path === "blocks/latest") {
       const time = Math.floor(Date.now() / 1000) - 30;

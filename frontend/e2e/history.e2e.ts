@@ -39,12 +39,12 @@ async function setUp(page: Page) {
   await page.addInitScript((id) => localStorage.setItem("payday.payrollNames", JSON.stringify({ [id]: "History Payroll" })), POT_ID);
   /** A transaction that set the payroll up with `ada` in it. */
   const funding = (ada: number) => ({ inputs: [], outputs: [{ address: record.pot.address, amount: [{ unit: "lovelace", quantity: String(ada * 1_000_000) }, { unit: POT_ID, quantity: "1" }], inline_datum: inline }] });
-  // Anything that ever shows `999 ADA` (the stale read's amount).
+  // Anything that ever shows `999 tADA` (the stale read's amount).
   await page.addInitScript(() => {
     const w = window as unknown as { sawStale: boolean };
     w.sawStale = false;
     new MutationObserver(() => {
-      if ((document.body?.innerText ?? "").includes("999 ADA")) w.sawStale = true;
+      if ((document.body?.innerText ?? "").includes("999 tADA")) w.sawStale = true;
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
   return { ledger, funding };
@@ -56,7 +56,7 @@ test("an older read that finishes last doesn't replace the newer one; Refresh is
   test.setTimeout(60_000);
   const { errors } = collectErrors(page);
   const { ledger, funding } = await setUp(page);
-  // The list answers differently each time: 1st [111 ADA]; 2nd (held, then) [999 ADA]; 3rd [333 ADA].
+  // The list answers differently each time: 1st [111 tADA]; 2nd (held, then) [999 tADA]; 3rd [333 tADA].
   const amounts = new Map([[tx(1), 111], [tx(2), 999], [tx(3), 333]]);
   let lists = 0;
   let release!: () => void;
@@ -72,7 +72,7 @@ test("an older read that finishes last doesn't replace the newer one; Refresh is
   await page.getByRole("button", { name: "Test wallet" }).click();
   await page.getByRole("tab", { name: "Payment history" }).click();
   const table = page.locator("table.data");
-  await expect(table).toContainText("111 ADA", { timeout: 15_000 });
+  await expect(table).toContainText("111 tADA", { timeout: 15_000 });
   const refresh = page.getByRole("button", { name: /Refresh|Reading…/ });
   await expect(refresh).toBeEnabled();
 
@@ -83,12 +83,12 @@ test("an older read that finishes last doesn't replace the newer one; Refresh is
   await expect(refresh).toHaveText("Reading…");
   // Back to "All time" before it answers: a third read, which answers at once.
   await page.getByLabel("When").selectOption("all");
-  await expect(table).toContainText("333 ADA", { timeout: 15_000 });
+  await expect(table).toContainText("333 tADA", { timeout: 15_000 });
   // Now the held read answers, last: it must not replace what's shown.
   release();
   await page.waitForTimeout(2_000);
-  await expect(table).toContainText("333 ADA");
-  await expect(table).not.toContainText("999 ADA");
+  await expect(table).toContainText("333 tADA");
+  await expect(table).not.toContainText("999 tADA");
   expect(await page.evaluate(() => (window as unknown as { sawStale: boolean }).sawStale)).toBe(false);
   await expect(refresh).toBeEnabled();
   expect(ledger.missing).toEqual([]);
@@ -107,7 +107,7 @@ test("the provider's daily limit runs out mid-read: the list keeps what it read 
   await page.goto("/");
   await page.getByRole("button", { name: "Test wallet" }).click();
   await page.getByRole("tab", { name: "Payment history" }).click();
-  await expect(page.locator("table.data")).toContainText("111 ADA", { timeout: 15_000 });
+  await expect(page.locator("table.data")).toContainText("111 tADA", { timeout: 15_000 });
   await expect(page.getByText("The chain data provider's daily request limit is used up")).toBeVisible();
   await expect(page.getByText("Try again tomorrow")).toBeVisible();
   await expect(page.getByText("No payments yet")).toHaveCount(0);

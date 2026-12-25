@@ -53,8 +53,8 @@ describe("the build's USDM is the token on chain", () => {
     expect(t.blurb).toMatch(/USDM on Preprod/);
   });
 
-  it("pdUSD stays, first (the default), and ADA last", () => {
-    expect(TOKENS.map((t) => t.id)).toEqual(["usdcx", "usdm", "ada"]);
+  it("tUSDM is first (what Set up starts at: a visitor can get it), then pdUSD, tADA last", () => {
+    expect(TOKENS.map((t) => t.id)).toEqual(["usdm", "usdcx", "ada"]);
     expect(tokenById("usdcx").ticker).toBe("pdUSD");
   });
 

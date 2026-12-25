@@ -22,13 +22,13 @@ export function claimCostText(p: {
 }): string {
   const pct = (p.feeBps / 100).toFixed(2).replace(/\.?0+$/, "");
   const network =
-    "Your wallet also pays the network fee (a fraction of an ADA), and sometimes a few hundredths of an ADA the payroll needs to hold, which stays in it.";
+    "Your wallet also pays the network fee (a fraction of a tADA), and sometimes a few hundredths of a tADA the payroll needs to hold, which stays in it.";
   if (p.feeUnits === 0n) return `You get the full ${p.ready}. There's no PayDay fee on this payment. ${network}`;
   const fee = `You get the full ${p.ready}. PayDay's ${pct}% fee (${p.fee}) comes out of the payroll balance, on top of your pay.`;
   if (p.feeAda === 0n) return `${fee} ${network}`;
   return (
-    `${fee} Sending the fee also takes about ${adaText(p.feeAda)} ADA from your wallet: every payment on Cardano carries some ADA, ` +
-    `and this ADA goes to PayDay's fee address with the fee. ${network}`
+    `${fee} Sending the fee also takes about ${adaText(p.feeAda)} tADA from your wallet: every payment on Cardano carries some tADA, ` +
+    `and this tADA goes to PayDay's fee address with the fee. ${network}`
   );
 }
 
@@ -55,8 +55,8 @@ export function lowAdaText(walletLovelace: bigint | null | undefined, feeAda: bi
   if (walletLovelace >= need) return null;
   const whole = (l: bigint) => String((l + 999_999n) / 1_000_000n);
   return (
-    `Collecting needs about ${whole(need)} ADA in this wallet, and it has ${(Number(walletLovelace) / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 2 })} ADA. ` +
-    `Cardano wallets keep 5 ADA aside as a safety deposit ("collateral") for payroll transactions, and each payment carries a little ADA plus the network fee. ` +
-    `Get some ADA into this wallet first (the Cardano faucet has it for Preprod), then collect.`
+    `Collecting needs about ${whole(need)} tADA in this wallet, and it has ${(Number(walletLovelace) / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 2 })} tADA. ` +
+    `Cardano wallets keep 5 tADA aside as a safety deposit ("collateral") for payroll transactions, and each payment carries a little tADA plus the network fee. ` +
+    `Get some tADA into this wallet first (the Cardano faucet has it for Preprod), then collect.`
   );
 }

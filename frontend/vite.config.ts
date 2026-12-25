@@ -94,6 +94,8 @@ export default defineConfig({
     // Moneta's USDM (tUSDM on Preprod): unit, decimals and ticker, or null when off.
     __USDM__: JSON.stringify(usdm),
     __PAYDAY_RECORD__: JSON.stringify(record),
+    // "Take money out" on the Payroll screen: off unless PAYDAY_TAKE_OUT=on.
+    __PAYDAY_TAKE_OUT__: JSON.stringify((process.env.PAYDAY_TAKE_OUT ?? "").trim() === "on"),
   },
   resolve: {
     // The Payday off-chain library (../off-chain), used from source, with this

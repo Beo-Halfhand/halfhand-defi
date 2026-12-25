@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
+import { followOtherTabs, forgetOpenSends, resumeUnclear, sendAndConfirm, settledOutcome, stillOpen, watchUnclear, type ChainLook, type Sendable } from "./send";
 import { FOLLOW_UP_MS, refreshAll, syncState } from "./sync";
-import { loadWatch, saveWatch, WATCH_KEY, type Reading } from "./watch";
+import { clearWatch, loadWatch, loadWatches, OLD_WATCH_KEY, saveWatch, WATCH_KEY, type Reading } from "./watch";
 
 class MemStorage {
   m = new Map<string, string>();
@@ -50,6 +50,7 @@ const opts = { untilOpts: { everyMs: 1, forMs: 10 }, watchOpts: { everyMs: 1, sl
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", new MemStorage());
+  forgetOpenSends();
   refreshAll();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -138,6 +139,194 @@ describe("send: money buttons off from before submit until the chain settles it"
     state.answer = { ...state.answer, tx: "valid" };
     await vi.waitFor(() => expect(syncState().pending).toBeNull());
     expect(localStorage.getItem(WATCH_KEY)).toBeNull();
+  });
+});
+
+// Taking money out writes the watch down before sending: a tab closed halfway, or another open tab, knows about it.
+describe("an unclear error names its payment, so a card can tell how that one ended", () => {
+  const until = (ok: () => boolean) => vi.waitFor(() => expect(ok()).toBe(true));
+  it("still open, then landed", async () => {
+    const { look, state } = chain();
+    const e = await sendAndConfirm(built({ submit: async () => Promise.reject(planError("SUBMIT_FAILED")) }).b, POT, look, opts).catch((x) => x);
+    expect(e.code).toBe("SUBMIT_FAILED");
+    expect(stillOpen(e)).toBe(TX);
+    expect(settledOutcome(TX)).toBeUndefined();
+    state.answer = { ...state.answer, tx: "valid" };
+    await until(() => settledOutcome(TX) === "landed");
+  });
+  it("it can't go through any more: 'gone', also when the error was only a word", async () => {
+    const { look } = chain({ potAt: `${"0b".repeat(32)}#0` });
+    const e = await sendAndConfirm(built({ awaitInclusion: async () => Promise.reject("lost") }).b, POT, look, opts).catch((x) => x);
+    expect(stillOpen(e)).toBe(TX);
+    await until(() => settledOutcome(TX) === "gone");
+  });
+  it("cancelled in the wallet, or refused: nothing is on its way", async () => {
+    for (const over of [{ sign: async () => Promise.reject({ code: 2 }) }, { submit: async () => Promise.reject(planError("REJECTED")) }])
+      expect(stillOpen(await sendAndConfirm(built(over).b, POT, chain().look, opts).catch((x) => x))).toBeNull();
+  });
+});
+
+describe("send with `remember`: a tab closed halfway finds the payment again", () => {
+  const remember = { ...opts, remember: true };
+  it("written down before it is sent, forgotten once it is recorded", async () => {
+    let atSubmit: unknown = null;
+    const { b } = built({ submit: async () => void (atSubmit = loadWatch()) });
+    await sendAndConfirm(b, POT, chain().look, remember);
+    expect(atSubmit).toMatchObject({ txHash: TX, potId: POT, potRef: `${"0a".repeat(32)}#0`, until: 1_000_000 });
+    expect(loadWatch()).toBeNull();
+  });
+  it("without it nothing is written (every other action, as before)", async () => {
+    let atSubmit: unknown = "unset";
+    const { b } = built({ submit: async () => void (atSubmit = loadWatch()) });
+    await sendAndConfirm(b, POT, chain().look, opts);
+    expect(atSubmit).toBeNull();
+  });
+  it("refused, or refused by the contract: forgotten; cancelled in the wallet: never written", async () => {
+    await expect(sendAndConfirm(built({ submit: async () => Promise.reject(planError("REJECTED")) }).b, POT, chain().look, remember)).rejects.toThrow();
+    expect(loadWatch()).toBeNull();
+    await expect(sendAndConfirm(built({ awaitInclusion: async () => Promise.reject(planError("SCRIPT_FAILED")) }).b, POT, chain().look, remember)).rejects.toThrow();
+    expect(loadWatch()).toBeNull();
+    await expect(sendAndConfirm(built({ sign: async () => Promise.reject({ code: 2 }) }).b, POT, chain().look, remember)).rejects.toMatchObject({ code: 2 });
+    expect(loadWatch()).toBeNull();
+  });
+  it("another tab's note is left alone", async () => {
+    const other = { txHash: "ef".repeat(32), potId: POT, potRef: null, until: 1, since: Date.now() };
+    const { b } = built({ awaitInclusion: async () => saveWatch(other) });
+    await sendAndConfirm(b, POT, chain().look, remember);
+    expect(loadWatch()).toMatchObject({ txHash: other.txHash });
+  });
+});
+
+// Outside review 12-25 (M1, M2): one note per payment, and every tab reads the chain for the ones it waits on.
+describe("several tabs", () => {
+  const A = "aa".repeat(32);
+  const B = "bb".repeat(32);
+  const note = (txHash: string) => ({ txHash, potId: POT, potRef: `${"0a".repeat(32)}#0`, until: 1_000_000, since: Date.now() });
+  type Heard = { key: string | null; oldValue: string | null; newValue: string | null };
+  const heard: ((e: Heard) => void)[] = [];
+  const last = new Map<string, string | null>();
+  /** The other tab wrote to localStorage: what the browser tells this one. */
+  const fire = (key = WATCH_KEY) => {
+    const newValue = localStorage.getItem(key);
+    const e = { key, oldValue: last.get(key) ?? null, newValue };
+    last.set(key, newValue);
+    heard.forEach((l) => l(e));
+  };
+  beforeEach(() => {
+    heard.length = 0;
+    last.clear();
+    vi.stubGlobal("window", { addEventListener: (_: string, l: (typeof heard)[number]) => heard.push(l), removeEventListener: () => undefined });
+  });
+
+  it("the tab that sent it is closed: this one finds out by itself and unlocks", async () => {
+    const { look, state } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    saveWatch(note(A));
+    fire();
+    expect(syncState()).toMatchObject({ pending: A, unsure: true });
+    await vi.waitFor(() => expect(state.reads).toBeGreaterThan(2));
+    expect(syncState().pending).toBe(A);
+    state.answer = { ...state.answer, tx: "valid" };
+    await vi.waitFor(() => expect(syncState().pending).toBeNull());
+    expect(loadWatches()).toEqual([]);
+  });
+
+  it("another tab's payment that comes and goes doesn't unlock this tab's own unclear one", async () => {
+    const { look, state } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    void watchUnclear(note(B), look, opts.watchOpts);
+    saveWatch(note(A));
+    fire();
+    clearWatch(A);
+    fire();
+    expect(syncState()).toMatchObject({ pending: B, unsure: true });
+    expect(loadWatches().map((w) => w.txHash)).toEqual([B]);
+    state.answer = { ...state.answer, tx: "valid" };
+    await vi.waitFor(() => expect(syncState().pending).toBeNull());
+  });
+
+  it("another tab's note doesn't unlock this tab while it is sending", async () => {
+    const { look } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    let during: unknown;
+    const { b } = built({
+      submit: async () => {
+        saveWatch(note(A));
+        fire();
+        clearWatch(A);
+        fire();
+        during = syncState().pending;
+      },
+    });
+    await sendAndConfirm(b, POT, look, opts);
+    expect(during).toBe(TX);
+    expect(syncState().pending).toBeNull();
+  });
+
+  it("settled in the other tab: this one stops waiting at once", () => {
+    const { look } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    saveWatch(note(A));
+    fire();
+    clearWatch(A);
+    fire();
+    expect(syncState().pending).toBeNull();
+  });
+
+  it("storage that refuses the note doesn't stop the payment or lock the tab", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, removeItem: () => undefined, setItem: () => { throw new Error("QuotaExceededError"); } });
+    const { b, seen } = built();
+    await expect(sendAndConfirm(b, POT, chain().look, { ...opts, remember: true })).resolves.toBe(TX);
+    expect(seen.submitted).toBe(true);
+    expect(syncState().pending).toBeNull();
+  });
+
+  it("a note from before 12-25 (one bare note, its own key) is still read, followed and cleared", async () => {
+    localStorage.setItem(OLD_WATCH_KEY, JSON.stringify(note(A)));
+    const { look, state } = chain({ tx: "valid" });
+    resumeUnclear(look, opts.watchOpts);
+    expect(syncState().pending).toBe(A);
+    await vi.waitFor(() => expect(syncState().pending).toBeNull());
+    expect(state.reads).toBeGreaterThan(0);
+    expect(loadWatches()).toEqual([]);
+    expect(localStorage.getItem(OLD_WATCH_KEY)).toBeNull();
+  });
+
+  it("an old-version tab's note that comes, is replaced or goes never unlocks this tab's own payment", () => {
+    const { look } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    void watchUnclear(note(B), look, opts.watchOpts);
+    localStorage.setItem(OLD_WATCH_KEY, JSON.stringify(note(A)));
+    fire(OLD_WATCH_KEY);
+    localStorage.setItem(OLD_WATCH_KEY, JSON.stringify(note(TX)));
+    fire(OLD_WATCH_KEY); // A was written over, not settled
+    localStorage.removeItem(OLD_WATCH_KEY);
+    fire(OLD_WATCH_KEY);
+    expect([A, B]).toContain(syncState().pending);
+    expect(loadWatches().map((w) => w.txHash)).toContain(B);
+  });
+
+  it("site data cleared in another tab says nothing about the payment: still off, then settled by reading", async () => {
+    const { look, state } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    void watchUnclear(note(B), look, opts.watchOpts);
+    localStorage.removeItem(WATCH_KEY);
+    heard.forEach((l) => l({ key: null, oldValue: null, newValue: null }));
+    expect(syncState().pending).toBe(B);
+    state.answer = { ...state.answer, tx: "valid" };
+    await vi.waitFor(() => expect(syncState().pending).toBeNull());
+  });
+
+  it("storage never took this tab's note: another tab's writes don't unlock it", () => {
+    const { look } = chain();
+    followOtherTabs(look, opts.watchOpts);
+    void watchUnclear(note(B), look, opts.watchOpts);
+    localStorage.removeItem(WATCH_KEY); // as if it had been refused
+    saveWatch(note(A));
+    fire();
+    clearWatch(A);
+    fire();
+    expect(syncState().pending).toBe(B);
   });
 });
 

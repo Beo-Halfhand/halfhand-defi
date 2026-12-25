@@ -29,7 +29,7 @@ const DAY = 86_400_000;
 const DOLLAR = 1_000_000n;
 const POT_ID = record.pot.policyId + "1d".repeat(32);
 
-/** A pdUSD payroll with `payees` and `held` dollars, and a wallet holding $100 pdUSD and 60 ADA. */
+/** A pdUSD payroll with `payees` and `held` dollars, and a wallet holding $100 pdUSD and 60 tADA. */
 async function pdusdPayroll(page: Page, opts: { payees: "two" | "none"; held: bigint; landAfterMs?: number; walletLagMs?: number }) {
   const ledger = new FakeLedger(opts.landAfterMs ?? 4_000);
   const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });

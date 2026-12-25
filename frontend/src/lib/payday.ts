@@ -1,5 +1,5 @@
 import { customNetwork, type BrowserWallet, type NetworkInput } from "@meshsdk/core";
-import { keyHashOf, owed, PaydayContract, type Pot } from "payday-off-chain";
+import { keyHashOf, owed, PaydayContract, withdrawable, type Pot } from "payday-off-chain";
 import { TX_WINDOW_MS } from "./txWindow";
 
 import { payrollActivity, worse, type ReadProblem } from "./activity";
@@ -12,8 +12,10 @@ import { aheadOfYou, approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, 
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import type { Activity } from "./records";
+import { changedText, MOVED_TEXT, NOT_APPROVER_TEXT, plainRefusal, refusedAsMoved, SPENT_TEXT, STRAY_TEXT, strayOutput, tooMuchText, twoSignaturesText } from "./takeOut";
 import { assertDecimals } from "./tokenCheck";
 import { tokenByUnit, type Token } from "./tokens";
+import { potRefOf } from "./watch";
 import { sameAccount, walletBalance, type Balance } from "./wallet";
 
 // The screens talk to Payday only through this module, in plain terms:
@@ -61,6 +63,8 @@ export type Payroll = {
   people: Person[];
   /** Created in this browser. False: someone else created it and listed you as an approver. */
   mine: boolean;
+  /** Where on chain this was read ("txHash#index"). Every change to a payroll moves it, so another place means something changed. */
+  at: string;
 };
 
 export type MyPay = {
@@ -186,15 +190,19 @@ const look: ChainLook = {
   },
 };
 
-const signSendConfirm = (built: Sendable, potId: string | null) => sendAndConfirm(built, potId, look);
+const signSendConfirm = (built: Sendable, potId: string | null, opts?: Parameters<typeof sendAndConfirm>[3]) => sendAndConfirm(built, potId, look, opts);
+
+/** The library's own "too much" (contract.ts withdraw), in base units: never shown as it is. */
+const OVER_LIMIT = /^You can take out up to \d+ right now/;
 
 /** History reads, paced and retried (lib/paced.ts): one bucket for every read of the page's history. */
 const historyGet = paced((path: string) => chainGet(path));
 
 /** On load: keep the money buttons off while a send this browser couldn't settle is still open. */
 export function resumeUnclearSends(): () => void {
-  if (record && !demoMode) resumeUnclear(look);
-  return followOtherTabs();
+  if (!record || demoMode) return () => undefined;
+  resumeUnclear(look);
+  return followOtherTabs(look);
 }
 
 const POT_NAMES = "payday.payrollNames";
@@ -206,6 +214,8 @@ const potNames = (): Record<string, string> => {
   }
 };
 const rememberPotName = (id: string, name: string) => localStorage.setItem(POT_NAMES, JSON.stringify({ ...potNames(), [id]: name }));
+
+const placeOf = (p: Pot) => `${p.utxo.input.txHash}#${p.utxo.input.outputIndex}`;
 
 function toPayroll(p: Pot, mine: boolean): Payroll {
   const token = tokenByUnit(p.datum.unit.policy === "" ? "lovelace" : p.datum.unit.policy + p.datum.unit.name);
@@ -219,6 +229,7 @@ function toPayroll(p: Pot, mine: boolean): Payroll {
     approverAddresses: p.datum.team.members.map((k) => approverShown(k, knownApproverAddresses())),
     approvalsNeeded: p.datum.team.threshold,
     mine,
+    at: placeOf(p),
     people: p.datum.payees.map((x, index) => ({
       index,
       address: x.address,
@@ -237,6 +248,28 @@ function toPayroll(p: Pot, mine: boolean): Payroll {
 function oneApproverOnly(needed: number) {
   if (needed > 1)
     throw new Error(`This payroll needs ${needed} approvers to sign. The app signs with one wallet; use the off-chain library's sign({ signers }) for this payroll.`);
+}
+
+/**
+ * Stop pay and Remove name a place on the payroll's list, and a removal moves
+ * everyone after it up one. So the payroll is read again and the person looked
+ * up by what doesn't change while they're on it; like Collect, the press then
+ * reaches them wherever they are now, or nobody. Two entries that are alike in
+ * all of it can only be told apart by place: then the payroll must be exactly
+ * the one on the page. The finished transaction must spend the payroll that
+ * was looked at (the build reads it once more).
+ */
+async function changePerson(w: BrowserWallet, payroll: Payroll, p: Person, build: (c: PaydayContract, index: number) => Promise<Sendable>): Promise<string> {
+  const changed = () => plainRefusal("This payroll changed while you were looking. Nothing was sent. Reload the page, then try again.");
+  oneApproverOnly(payroll.approvalsNeeded);
+  await sameAccount(w);
+  const pot = await contractFor(w).pot(payroll.id);
+  const spots = pot.datum.payees.flatMap((x, i) => (x.address === p.address && x.amount === p.amount && x.period === p.periodMs && x.start === p.start ? [i] : []));
+  if (spots.length === 0) throw plainRefusal(`${p.name?.trim() || "This person"} isn't on this payroll any more. Nothing was sent. Reload the page to see the team.`);
+  if (spots.length > 1 && placeOf(pot) !== payroll.at) throw changed();
+  const built = await fromWallet(w, (c) => build(c, spots.length === 1 ? spots[0] : p.index));
+  if (potRefOf(built.inputs, payroll.id) !== placeOf(pot)) throw changed();
+  return signSendConfirm(built, payroll.id);
 }
 
 // ---- example data (demo mode only; never mixed with real data) ----
@@ -276,7 +309,7 @@ const EXAMPLE_HISTORY: Activity[] = [
 const EXAMPLE_PAYROLL: Payroll = {
   id: "demo", name: DEMO_TEAM, token: EX, balance: $(8676),
   approvers: ["you", "sam", "priya"], approverAddresses: [DEMO_ADDRESS, SAM, PRIYA], approvalsNeeded: 2,
-  people: EXAMPLE_PEOPLE, mine: true,
+  people: EXAMPLE_PEOPLE, mine: true, at: "",
 };
 // A second made-up team the same lead runs: shows the payroll picker and a person on two payrolls (Alex).
 export const DEMO_TEAM_2 = "Lakeside Café";
@@ -285,7 +318,7 @@ const MAYA = "addr_test1qdemo0maya0ortiz0example0only0m5oz";
 const DIEGO = "addr_test1qdemo0diego0alvarez0example0only0d7az";
 const EXAMPLE_PAYROLL_2: Payroll = {
   id: "demo-2", name: DEMO_TEAM_2, token: EX2, balance: $2(5210),
-  approvers: ["you"], approverAddresses: [DEMO_ADDRESS], approvalsNeeded: 1, mine: true,
+  approvers: ["you"], approverAddresses: [DEMO_ADDRESS], approvalsNeeded: 1, mine: true, at: "",
   people: [
     { index: 0, address: JORDAN, name: "Jordan Lee", amount: $2(900), periodMs: 14 * DAY, start: NOW - 30 * DAY, paid: $2(900), owed: $2(900) },
     { index: 1, address: MAYA, name: "Maya Ortiz", amount: $2(650), periodMs: 7 * DAY, start: NOW - 16 * DAY, paid: $2(650), owed: $2(650) },
@@ -311,7 +344,7 @@ export const payday = {
   createPayroll: async (w: BrowserWallet, p: NewPayroll): Promise<{ txHash: string; payrollId: string }> => {
     oneApproverOnly(p.approvalsNeeded);
     await sameAccount(w);
-    if (!p.token.unit) throw new Error(`${p.token.ticker} payroll isn't set up on this server yet (no ${p.token.id === "usdm" ? "USDM unit" : "USDCX_UNIT"}). Pick ADA, or ask the operator.`);
+    if (!p.token.unit) throw new Error(`${p.token.ticker} payroll isn't set up on this server yet (no ${p.token.id === "usdm" ? "USDM unit" : "USDCX_UNIT"}). Pick tADA, or ask the operator.`);
     await assertDecimals(p.token, chainGet);
     const me = await myKeyHash(w);
     const members = [...new Set(p.approvers.map(keyHashOf))];
@@ -347,16 +380,47 @@ export const payday = {
     return signSendConfirm(await fromWallet(w, (c) => c.topUp(payroll.id, amount)), payroll.id);
   },
 
-  stopPay: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
-    oneApproverOnly(approvalsNeeded);
-    await sameAccount(w);
-    return signSendConfirm(await fromWallet(w, (c) => c.cancelPayee(payrollId, index)), payrollId);
-  },
+  /** End someone's pay from now on. */
+  stopPay: (w: BrowserWallet, payroll: Payroll, p: Person) => changePerson(w, payroll, p, (c, index) => c.cancelPayee(payroll.id, index)),
 
-  removePerson: async (w: BrowserWallet, payrollId: string, index: number, approvalsNeeded: number) => {
-    oneApproverOnly(approvalsNeeded);
+  /** Take someone off the payroll: stopped, and paid all they earned. */
+  removePerson: (w: BrowserWallet, payroll: Payroll, p: Person) => changePerson(w, payroll, p, (c, index) => c.removePayee(payroll.id, index)),
+
+  /**
+   * Take money out (the contract's Withdraw): only an approver, never more than
+   * the contract lets go right now, and only to the wallet that signs. The
+   * payroll is read again first, so a payday or a collect since the screen was
+   * drawn is counted; the finished transaction's outputs are checked before
+   * the wallet is asked. It must spend the payroll exactly as `payroll` shows
+   * it: the page said what stays and which payday runs short from that, so if
+   * anything changed since, it is refused and the page shows the new numbers.
+   */
+  takeOut: async (w: BrowserWallet, payroll: Payroll, amount: bigint): Promise<string> => {
     await sameAccount(w);
-    return signSendConfirm(await fromWallet(w, (c) => c.removePayee(payrollId, index)), payrollId);
+    await assertDecimals(payroll.token, chainGet);
+    const to = await w.getChangeAddress();
+    const pot = await contractFor(w).pot(payroll.id);
+    const { team, unit, payees } = pot.datum;
+    if (!team.members.includes(keyHashOf(to))) throw plainRefusal(NOT_APPROVER_TEXT);
+    if (team.threshold > 1) throw plainRefusal(twoSignaturesText(team.threshold));
+    const now = Date.now();
+    if (amount <= 0n || amount > withdrawable(payees, unit, pot.balance, now + TX_WINDOW_MS)) throw plainRefusal(tooMuchText(toPayroll(pot, payroll.mine), now));
+    if (placeOf(pot) !== payroll.at) throw plainRefusal(changedText(toPayroll(pot, payroll.mine)));
+    const built = await fromWallet(w, (c) => c.withdraw(payroll.id, amount, to)).catch(async (e) => {
+      // The payroll is read once more to build: a payday or a collect in between leaves less to take.
+      if (!OVER_LIMIT.test(String((e as Error)?.message))) throw e;
+      throw plainRefusal(tooMuchText(toPayroll(await contractFor(w).pot(payroll.id), payroll.mine), Date.now()));
+    });
+    if (strayOutput(built.outputs, to, { address: record!.pot.address, id: payroll.id })) throw plainRefusal(STRAY_TEXT);
+    const spends = potRefOf(built.inputs, payroll.id);
+    // The build read the payroll once more: a change in between is caught here, before the wallet is asked.
+    if (spends !== payroll.at) throw plainRefusal(changedText(toPayroll(await contractFor(w).pot(payroll.id), payroll.mine)));
+    try {
+      return await signSendConfirm(built, payroll.id, { remember: true });
+    } catch (e) {
+      const why = refusedAsMoved(e, spends);
+      throw why ? plainRefusal(why === "payroll" ? MOVED_TEXT : SPENT_TEXT) : e;
+    }
   },
 
   /**

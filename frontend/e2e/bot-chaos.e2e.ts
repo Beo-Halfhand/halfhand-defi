@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { Bot, daysAgo, devnetFile, dollars } from "./devnet/bot";
-import { giveDollars } from "./devnet/devnet";
+import { giveDollars, INDEXER } from "./devnet/devnet";
 
 test.skip(() => process.env.BOT_SKIP === "1", "no local devnet running");
 
@@ -33,12 +33,40 @@ test("chaos: double-click Add funds sends one payment", async ({ page }) => {
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("50");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).dblclick();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).dblclick();
     await bot.settle(card);
     expect(sent(bot, before)).toHaveLength(1);
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,050.00", { timeout: 30_000 });
   });
   expect(bot.consoleErrors).toEqual([]);
+});
+
+test("chaos: Add funds, the answer gets lost: the page finds it, and one more press adds nothing", async ({ page }) => {
+  const bot = await payroll(page, "chaos-lost-answer");
+  await bot.step("Add funds ($60): it is sent, the page never hears so, somebody presses again", async () => {
+    const card = page.locator("#add-funds");
+    const box = card.getByRole("textbox", { name: /^Amount/ });
+    const button = card.locator("button.btn-primary");
+    let sentRound = 0; // these go around the bridge: count them here
+    await page.route("**/chain/tx/submit", async (r) => {
+      sentRound++;
+      await fetch(`${INDEXER}tx/submit`, { method: "POST", headers: { "Content-Type": "application/cbor" }, body: r.request().postDataBuffer() as unknown as BodyInit });
+      await r.abort("connectionreset");
+    });
+    await box.fill("60");
+    await button.click();
+    await expect(page.getByText("Your last payment went through")).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,060.00", { timeout: 60_000 });
+    await expect(button).toBeEnabled({ timeout: 30_000 });
+    await expect(box).toHaveValue("");
+    await expect(card.locator(".notice-error")).toHaveCount(0);
+    await button.click();
+    await expect(card.locator(".field-error")).toBeVisible();
+    await page.waitForTimeout(10_000);
+    expect(sentRound).toBe(1);
+    await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,060.00");
+  });
+  expect(bot.consoleErrors.filter((e) => !/Failed to load resource: net::ERR_CONNECTION_RESET/.test(e))).toEqual([]);
 });
 
 test("chaos: double-click Collect my pay collects once", async ({ page }) => {
@@ -62,17 +90,17 @@ test("chaos: reload while a payment confirms keeps the money buttons off until i
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("75");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).click();
     await expect(page.getByRole("button", { name: "Confirming on chain…", exact: true }).first()).toBeVisible({ timeout: 15_000 });
     await page.reload();
     // The wallet reconnect isn't automatic: connect again, as a person would.
     await bot.connect("approver");
     // Right after the reload the payment may still be on its way: the buttons must not invite a second one.
-    const add = page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$|Confirming on chain…|Checking the network…/ });
+    const add = page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$|Confirming on chain…|Checking the network…/ });
     const balanceNow = await bot.tile("tile-balance").catch(() => "");
     if (balanceNow !== "$1,075.00") await expect(add).toBeDisabled();
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,075.00", { timeout: 90_000 });
-    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ })).toBeEnabled({ timeout: 60_000 });
     expect(sent(bot, before)).toHaveLength(1);
   });
   expect(bot.consoleErrors).toEqual([]);
@@ -85,7 +113,7 @@ test("chaos: the wallet switches accounts behind the app's back", async ({ page 
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("10");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).click();
     await expect(card.locator(".notice-error")).toContainText(/switched accounts/i, { timeout: 30_000 });
     expect(sent(bot, before)).toHaveLength(0);
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,000.00", { timeout: 30_000 });
@@ -105,24 +133,24 @@ test("chaos: disconnect during a confirm", async ({ page }) => {
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("25");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).click();
     await expect(page.getByRole("button", { name: "Confirming on chain…", exact: true }).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: "Disconnect", exact: true }).click();
     await bot.connect("approver");
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,025.00", { timeout: 90_000 });
-    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ })).toBeEnabled({ timeout: 60_000 });
     expect(sent(bot, before)).toHaveLength(1);
   });
   expect(bot.consoleErrors).toEqual([]);
 });
 
-test("chaos: a new member wallet with 2 ADA tries to collect", async ({ page }) => {
+test("chaos: a new member wallet with 2 tADA tries to collect", async ({ page }) => {
   const bot = await payroll(page, "chaos-low-ada", 2, true);
-  await bot.step("Alex (2 ADA, one coin) opens My pay: told before pressing; pressing anyway gives a plain message", async () => {
+  await bot.step("Alex (2 tADA, one coin) opens My pay: told before pressing; pressing anyway gives a plain message", async () => {
     await bot.connect("alex");
     const card = await bot.myPay();
     await expect(card.locator(".ready strong")).toHaveText("$100.00");
-    await expect(card.getByText(/needs (about|at least) [0-9]+ ADA/)).toBeVisible();
+    await expect(card.getByText(/needs (about|at least) [0-9]+ tADA/)).toBeVisible();
     const btn = card.getByRole("button", { name: "Collect my pay" });
     if (await btn.isEnabled()) {
       await btn.click();

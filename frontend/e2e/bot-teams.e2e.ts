@@ -448,11 +448,11 @@ test("teams chaos: switching payrolls in the header while a payment confirms", a
     const card = page.locator("#add-funds");
     await card.getByRole("textbox", { name: /^Amount/ }).fill("40");
     const before = bot.bridge.submits.length;
-    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
+    await card.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).click();
     await expect(page.getByRole("button", { name: "Confirming on chain…", exact: true }).first()).toBeVisible({ timeout: 15_000 });
     await bot.pick("North teams-chaos-switch-payroll");
     await expect(page.locator("#add-funds").getByRole("button", { name: /Confirming on chain…|Checking the network…/ })).toBeDisabled();
-    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ })).toBeEnabled({ timeout: 90_000 });
+    await expect(page.locator("#add-funds").getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ })).toBeEnabled({ timeout: 90_000 });
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,000.00", { timeout: 30_000 });
     await bot.pick("Lake teams-chaos-switch-payroll");
     await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$1,040.00", { timeout: 30_000 });
@@ -482,18 +482,27 @@ test("teams chaos: someone listed before you is removed in another browser while
   const leadCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const lead = new Bot(await leadCtx.newPage(), "teams-chaos-shifted-lead");
   await lead.start();
-  await bot.step("Jordan (from today) then Alex ($100 ready) on one payroll, funded; Alex's My pay open", async () => {
-    await wallets(bot, ["lead", "Alex Rivera"], ["Jordan Lee"]);
-    for (const [k, v] of bot.wallets.all) lead.wallets.all.set(k, v);
+  // The same approver on a third computer: that page stays as old as it is.
+  const oldCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const old = new Bot(await oldCtx.newPage(), "teams-chaos-shifted-old");
+  await old.start();
+  await bot.step("Jordan (from today) then Alex ($100 ready) and Maya on one payroll, funded; Alex's My pay open", async () => {
+    await wallets(bot, ["lead", "Alex Rivera"], ["Jordan Lee", "Maya Ortiz"]);
+    for (const [k, v] of bot.wallets.all) for (const b of [lead, old]) b.wallets.all.set(k, v);
     await giveDollars(devnetFile(), bot.wallets.address("lead"), 1_000n);
     await lead.page.goto("/");
     await lead.connect("lead");
     await lead.setUp({ team: "Shifted", approvers: ["lead"], members: [
       { name: "Jordan Lee", wallet: "Jordan Lee", amount: "10", freq: "weekly", start: daysAgo(0) },
       { name: "Alex Rivera", wallet: "Alex Rivera", amount: "100", freq: "weekly", start: daysAgo(8) },
+      { name: "Maya Ortiz", wallet: "Maya Ortiz", amount: "50", freq: "weekly", start: daysAgo(1) },
     ] });
     await lead.addFunds("500");
     await lead.stopPay("Jordan Lee");
+    await old.page.goto("/");
+    await old.connect("lead");
+    await old.page.getByTestId("payroll-card").first().click(); // it wasn't created in this browser: no names there
+    await expect(old.page.locator(".member-name")).toHaveCount(3, { timeout: 30_000 });
     await page.goto("/");
     await bot.connect("Alex Rivera");
     await expect((await bot.myPay()).locator(".ready strong")).toHaveText("$100.00");
@@ -514,7 +523,22 @@ test("teams chaos: someone listed before you is removed in another browser while
     await expect(card.locator(".notice-ok")).toContainText("Paid.");
     await expect(card.getByTestId("tile-paid-me").locator(".tile-value")).toHaveText("$100.00");
   });
+  await bot.step("the approver's old page still lists Jordan first; Stop pay on Alex's row there stops Alex, not Maya", async () => {
+    await expect(old.page.locator(".member-name")).toHaveCount(3);
+    const alex = old.page.locator("table.data tr", { has: old.page.locator(`[title="${bot.wallets.address("Alex Rivera")}"]`) });
+    await alex.getByRole("button", { name: /^Manage/ }).click();
+    await old.page.getByTestId("manage-panel").getByRole("button", { name: "Stop pay" }).click();
+    await old.settle(old.page.locator("table.data"));
+    await expect(old.page.locator("table.data .notice-ok")).toContainText("Pay stopped for");
+    await expect(alex.locator(".chip")).toHaveText(/Pay stopped|Stopping/, { timeout: 30_000 });
+    await lead.page.reload();
+    await lead.connect("lead");
+    await expect(lead.memberRow("Alex Rivera").locator(".chip")).toHaveText(/Pay stopped|Stopping/, { timeout: 30_000 });
+    await expect(lead.memberRow("Maya Ortiz").locator(".chip")).toHaveText("Active");
+  });
   expect(bot.consoleErrors).toEqual([]);
   expect(lead.consoleErrors).toEqual([]);
+  expect(old.consoleErrors).toEqual([]);
   await leadCtx.close();
+  await oldCtx.close();
 });

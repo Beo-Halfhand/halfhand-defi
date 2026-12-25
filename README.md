@@ -16,7 +16,7 @@ To run or join a payroll you need a Cardano wallet (we tested Lace and 1AM) set
 to Preprod, with some tADA in it, free from the Cardano faucet. About 10 is
 enough to collect pay or set up a small team, about 25 for a full team of 30.
 Of that, 5 is a safety deposit the wallet keeps aside; the rest covers network
-costs and the ADA a payroll has to hold.
+costs and the tADA a payroll has to hold.
 
 **Where it stands:**
 
@@ -25,12 +25,14 @@ costs and the ADA a payroll has to hold.
   mainnet funds in them.
 - PayDay takes 0.5% of each payment, out of the payroll. The person paid gets
   the full amount.
-- **The app can't take money back out of a payroll yet.** The contract allows
-  it and the off-chain library can do it, but there is no button. Add only
-  what you plan to pay.
-- In the app any one approver can add or stop people alone, and with the library
-  take out money nobody has earned yet. The contract can already ask for more
-  signatures, from up to 20 approvers.
+- An approver can take money back out, as long as nobody has earned it yet. In
+  the app it goes to the wallet that signs. A last bit stays in: 20 tADA in a
+  tADA payroll, about 2 to 16 tADA in a dollar payroll, by team size. In your own
+  copy the button is off until you build with `PAYDAY_TAKE_OUT=on`.
+- In the app any one approver can do all of this alone: add people, stop their
+  pay, and take out money meant for later paydays. The contract can already ask
+  for more signatures, from up to 20 approvers; the app's take-out button can't
+  yet.
 - The other limits we know of are in [`SECURITY.md`](SECURITY.md).
 
 Made by Beo Halfhand, solo. It started as an entry in the Cardano DevX
@@ -123,9 +125,9 @@ takes effect only after at least a day's notice to teams.
 
 The fee comes out of the payroll, on top of the pay: the person paid gets the
 full amount. Their wallet builds the claim, so it pays the network fee and the
-small amount of ADA every Cardano payment must carry, including the one with
-the fee (about 1.2 ADA on a dollar payroll; on an ADA payroll, only what a small
-fee lacks of that minimum). That ADA goes to PayDay's fee address with the
+small amount of tADA every Cardano payment must carry, including the one with
+the fee (about 1.2 tADA on a dollar payroll; on a tADA payroll, only what a small
+fee lacks of that minimum). That tADA goes to PayDay's fee address with the
 fee, and the claim screen shows the exact amount before anyone claims.
 
 It is meant first for teams and DAOs that pay contributors from a
@@ -181,6 +183,7 @@ reads the same file.
 | `BLOCKFROST_PROJECT_ID` | Not used. Blockfrost ends Cardano Preprod on 30 December 2026. If it is the only key set, every part stops and asks for `DEMETER_API_KEY`; it is never a fallback. |
 | `PAYDAY_FAUCET` | Optional, preprod demo only: `on` shows "Get 1,000 demo dollars" in the app. The app's server mints pdUSD from the `PAYDAY_DEPLOY_SKEY` key (the token's issuer) to the wallet that asks, once per wallet per UTC day. Off when blank. |
 | `PAYDAY_FAUCET_DAILY_MAX` | Optional: the most faucet mints a day in all (default 50). Each mint also sends about 1 ADA (the ledger minimum) from the deploy wallet with the tokens. |
+| `PAYDAY_TAKE_OUT` | Optional, for the app: `on` shows "Take money out" on the Payroll screen. Off when blank. |
 | `PAYDAY_PROVIDER` | Optional: blank or `demeter`. `blockfrost` is refused (Blockfrost ends Cardano Preprod on 30 December 2026). |
 | `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` | Written by `just -f devnet/Justfile dev` when a local devnet is running. Leave them blank or commented out otherwise. A devnet is only used when asked for by name (`--network devnet`, `network=devnet`, `just -f off-chain/Justfile test-devnet`); while `INDEXER_URL` is set, preprod commands stop and say so. |
 | `PAYDAY_DEPLOY_SKEY` | Absolute path (or one starting with `~/`) to the deployer's cardano-cli payment signing key file, for the deploy and for off-chain commands such as `mint-pdusd`. Keep the key outside this folder; the key itself never goes in `.env`. |

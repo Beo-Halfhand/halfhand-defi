@@ -38,9 +38,9 @@ export function plainAmount(a: bigint, t: Token): string {
   return `${neg}${v / base}${frac ? "." + frac : ""}`;
 }
 
-// The money's own short name ("pdUSD", "tUSDM", "ADA"), so an accountant can tell
+// The money's own short name ("pdUSD", "tUSDM", "tADA"), so an accountant can tell
 // two dollar tokens apart; a token the app doesn't know is named by its unit.
-const unitName = (t: Token) => (t.id === "ada" ? "ADA" : t.dollars ? t.ticker : t.unit);
+const unitName = (t: Token) => (t.id === "ada" ? "tADA" : t.dollars ? t.ticker : t.unit);
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // Every date in an export is in the viewer's local time, the same as the

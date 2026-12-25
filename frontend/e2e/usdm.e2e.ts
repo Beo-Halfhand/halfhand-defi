@@ -1,6 +1,6 @@
 // A payroll that pays in USDM (Moneta's dollar; tUSDM on Preprod), in the
 // built app against a fake ledger (./ledger.ts) and a key made up for this run.
-// - Set up offers USDM next to pdUSD (still the default) and ADA.
+// - Set up offers tUSDM first (the default), then pdUSD and tADA.
 // - A USDM payroll shows dollars at the token's own decimals, named tUSDM so it
 //   can't be mistaken for a pdUSD one, and a pick fills the exact amount.
 // - Add funds sends the typed dollars in USDM's base units.
@@ -76,7 +76,7 @@ test("a USDM payroll: dollars at USDM's decimals, named tUSDM, and Add funds sen
   await expect(funds.locator("input")).toHaveValue("60.50");
 
   await funds.locator("input").fill("25.10");
-  await funds.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
+  await funds.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).click();
   await expect(balance.locator(".tile-value")).toHaveText("$65.10", { timeout: 30_000 });
   expect(signs()).toBe(1);
   expect(decimalReads()).toBe(1);
@@ -94,7 +94,7 @@ test("USDM's decimals changed on chain: Add funds refuses before anything is sig
   await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$40.00", { timeout: 15_000 });
   const funds = page.locator("#add-funds");
   await funds.locator("input").fill("25");
-  await funds.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|ADA)$/ }).click();
+  await funds.getByRole("button", { name: /^Add (funds|pdUSD|tUSDM|USDM|USDCx|tADA)$/ }).click();
   await expect(funds).toContainText(`tUSDM's issuer now lists it with ${usdm.decimals + 2} decimal places on chain; this app counts ${usdm.decimals}.`);
   expect(signs()).toBe(0);
   await expect(page.getByTestId("tile-balance").locator(".tile-value")).toHaveText("$40.00");
@@ -102,14 +102,15 @@ test("USDM's decimals changed on chain: Add funds refuses before anything is sig
   expect(errors).toEqual([]);
 });
 
-test("Set up offers USDM next to pdUSD (still first) and ADA", async ({ page }) => {
+test("Set up offers tUSDM first, already picked, then pdUSD and tADA", async ({ page }) => {
   await page.route("**/chain/**", (r) => r.fulfill({ status: 404, json: {} }));
   await page.goto("/?demo=1");
   await page.getByRole("button", { name: /new payroll|set up payroll/i }).first().click();
   const choices = page.locator('input[name="token"]');
   await expect(choices).toHaveCount(3);
   await expect(page.getByText("US dollars (pdUSD, PayDay demo dollar)")).toBeVisible();
-  await expect(page.getByText("US dollars (USDM, on Preprod)")).toBeVisible();
-  await expect(page.getByText(/USDM on Preprod \(tUSDM\)/)).toBeVisible();
+  await expect(page.getByText("US dollars (tUSDM)")).toBeVisible();
+  await expect(page.getByText(/Moneta's USDM on Preprod/)).toBeVisible();
   await expect(choices.first()).toBeChecked();
+  await expect(page.locator(".choice-opt").first()).toContainText("tUSDM");
 });

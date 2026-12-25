@@ -8,8 +8,8 @@ import { cardFacts, peopleLine, planPeople } from "./lib/plan";
 import { dayLabel } from "./lib/schedule";
 import { money, type Token } from "./lib/tokens";
 
-/** What a payroll pays in, by name ("pdUSD", "tUSDM", "ADA"), or null for a token the app doesn't know. */
-export const currencyOf = (t: Token): string | null => (t.dollars ? t.ticker : t.unit === "lovelace" ? "ADA" : null);
+/** What a payroll pays in, by name ("pdUSD", "tUSDM", "tADA"), or null for a token the app doesn't know. */
+export const currencyOf = (t: Token): string | null => (t.dollars ? t.ticker : t.unit === "lovelace" ? "tADA" : null);
 
 export function PayrollBar({ list, openId, creating, fee, onOpen, onNew }: {
   list: Payroll[];

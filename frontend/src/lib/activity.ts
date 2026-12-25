@@ -5,6 +5,7 @@ import { parsePotDatum, unitKey, type PotDatum } from "payday-off-chain";
 
 import { ProviderLimitError } from "./paced";
 import type { Activity } from "./records";
+import { publicWallet } from "./people";
 import type { Token } from "./tokens";
 
 /** One side of a tx: the payroll's output before (input) or after (output). */
@@ -12,8 +13,12 @@ export type PotSide = { datum: PotDatum; units: bigint } | null;
 
 type Named = (address: string) => string | null;
 
-/** What one transaction did to a payroll, as history rows (no time, hash or token yet). */
-export function classify(before: PotSide, after: PotSide, nameOf: Named): Omit<Activity, "time" | "txHash" | "token" | "payrollName">[] {
+/**
+ * What one transaction did to a payroll, as history rows (no time, hash or
+ * token yet). `outTo`: the wallets that ended up with more of the payroll's
+ * money, so "Moved money out" can say where it went.
+ */
+export function classify(before: PotSide, after: PotSide, nameOf: Named, outTo: string[] = []): Omit<Activity, "time" | "txHash" | "token" | "payrollName">[] {
   const row = (kind: Activity["kind"], label: string, member: string | null, amount = 0n, fee = 0n) => ({
     kind,
     label,
@@ -51,14 +56,31 @@ export function classify(before: PotSide, after: PotSide, nameOf: Named): Omit<A
     return out;
   }
   if (delta > 0n) out.push(row("funding", "Added funds", null, delta));
-  else if (delta < 0n) out.push(row("change", "Moved money out", null, -delta));
+  else if (delta < 0n) out.push(row("change", movedOut(outTo, nameOf), null, -delta));
   if (out.length === 0 && JSON.stringify(before.datum.team) !== JSON.stringify(after.datum.team)) out.push(row("change", "Changed approvers", null));
   return out;
 }
 
 type Amount = { unit: string; quantity: string };
-type TxUtxo = { address: string; amount: Amount[]; inline_datum?: string | null };
+type TxUtxo = { address: string; amount: Amount[]; inline_datum?: string | null; collateral?: boolean; reference?: boolean };
 const qty = (amounts: Amount[], unit: string) => BigInt(amounts.find((x) => x.unit === unit)?.quantity ?? "0");
+
+/** "Moved money out to addr_test1…abcd": whoever reads the history sees where it went. */
+const movedOut = (to: string[], nameOf: Named) =>
+  to.length === 0 ? "Moved money out" : to.length === 1 ? `Moved money out to ${nameOf(to[0]) ?? publicWallet(to[0])}` : `Moved money out to ${to.length} wallets`;
+
+/** Wallets holding more of `unit` after a transaction than before it, the payroll's own output left out. */
+export function gained(inputs: TxUtxo[], outputs: TxUtxo[], unit: string, potId: string): string[] {
+  const net = new Map<string, bigint>();
+  const add = (u: TxUtxo, sign: bigint) => {
+    // Collateral isn't spent when a transaction goes through, and a reference input never is.
+    if (u.collateral || u.reference || qty(u.amount, potId) > 0n) return;
+    net.set(u.address, (net.get(u.address) ?? 0n) + sign * qty(u.amount, unit));
+  };
+  for (const u of inputs) add(u, -1n);
+  for (const u of outputs) add(u, 1n);
+  return [...net].filter(([, n]) => n > 0n).map(([a]) => a);
+}
 
 /** Rows per page of the provider's list (Blockfrost's largest). */
 export const PAGE_SIZE = 100;
@@ -94,7 +116,7 @@ type ListRow = { tx_hash: string; block_time: number };
  */
 export type HistoryCache = {
   /** `${payrollId}:${txHash}` → the payroll before and after that transaction. */
-  sides: Map<string, { before: PotSide; after: PotSide }>;
+  sides: Map<string, { before: PotSide; after: PotSide; outTo: string[] }>;
   /** payrollId → its list as last read, newest first; `end`: it reached the payroll's first transaction. */
   lists: Map<string, { rows: ListRow[]; end: boolean }>;
 };
@@ -219,10 +241,11 @@ export async function payrollActivity(
         const datum = parsePotDatum(o.inline_datum!, 0);
         return { datum, units: qty(o.amount, unitKey(datum.unit)) };
       };
-      sides = { before: side(u.inputs), after: side(u.outputs) };
+      const before = side(u.inputs);
+      sides = { before, after: side(u.outputs), outTo: before ? gained(u.inputs, u.outputs, unitKey(before.datum.unit), p.id) : [] };
       cache.sides.set(key, sides);
     }
-    return classify(sides.before, sides.after, nameOf).map((r) => ({ ...r, time: t.block_time * 1000, txHash: t.tx_hash, token: p.token, payrollName: p.name }));
+    return classify(sides.before, sides.after, nameOf, sides.outTo).map((r) => ({ ...r, time: t.block_time * 1000, txHash: t.tx_hash, token: p.token, payrollName: p.name }));
   });
   return { items: perTx.flat(), complete: problem === null && (end || oldEnough()), problem };
 }

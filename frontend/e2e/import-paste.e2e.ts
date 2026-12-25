@@ -39,6 +39,8 @@ async function signedIn(page: Page) {
   const me = await wallet.getChangeAddress();
   ledger.add({ address: me, tx_hash: "c2".repeat(32), output_index: 0, amount: [{ unit: "lovelace", quantity: "100000000" }], inline_datum: null });
   await ledger.serve(page);
+  // Set up starts at tUSDM, and the app checks its decimals before it builds.
+  await page.route("**/chain/assets/*", (r) => r.fulfill({ json: { onchain_metadata: { decimals: 6 } } }));
   await page.route("**/faucet", (r) => r.fulfill({ json: { enabled: false } }));
   let signs = 0;
   await connectableWallet(page, ledger, wallet, me, { beforeSign: async () => void signs++ });

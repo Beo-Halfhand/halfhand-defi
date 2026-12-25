@@ -25,7 +25,6 @@ import { collectErrors, connectableWallet } from "./pageWallet";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const record = JSON.parse(readFileSync(join(root, "deployments/preprod.json"), "utf8"));
 const pdusd = JSON.parse(readFileSync(join(root, "deployments/preprod.pdusd.json"), "utf8"));
-const usdm = JSON.parse(readFileSync(join(root, "deployments/preprod.usdm.json"), "utf8"));
 const DAY = 86_400_000;
 
 /** A made-up test-network address per number. */
@@ -45,25 +44,25 @@ const DEMO_CSV = [
   `Lee Tran,${someone(0x15)},15,weekly,${ymd(Date.now() + 3 * DAY)}`,
 ].join("\n");
 
-async function signedIn(page: Page, opts: { usdmPayroll?: string } = {}) {
+async function signedIn(page: Page, opts: { pdusdPayroll?: string } = {}) {
   const ledger = new FakeLedger(1_000);
   const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });
   const me = await wallet.getChangeAddress();
   ledger.add({ address: me, tx_hash: "c1".repeat(32), output_index: 0, amount: [{ unit: "lovelace", quantity: "100000000" }], inline_datum: null });
-  if (opts.usdmPayroll) {
+  if (opts.pdusdPayroll) {
     ledger.add({
       address: record.pot.address,
       tx_hash: "e7".repeat(32),
       output_index: 0,
-      amount: [{ unit: "lovelace", quantity: "2198100" }, { unit: opts.usdmPayroll, quantity: "1" }],
-      inline_datum: serializeData(potDatumData({ team: { members: [deserializeAddress(me).pubKeyHash], threshold: 1 }, unit: { policy: usdm.policyId, name: usdm.assetNameHex }, payees: [] })),
+      amount: [{ unit: "lovelace", quantity: "2198100" }, { unit: opts.pdusdPayroll, quantity: "1" }],
+      inline_datum: serializeData(potDatumData({ team: { members: [deserializeAddress(me).pubKeyHash], threshold: 1 }, unit: { policy: pdusd.policyId, name: pdusd.assetNameHex }, payees: [] })),
     });
   }
   await ledger.serve(page);
   await page.route("**/faucet", (r) => r.fulfill({ json: { enabled: false } }));
   let signs = 0;
   await connectableWallet(page, ledger, wallet, me, { beforeSign: async () => void signs++ });
-  if (opts.usdmPayroll) await page.addInitScript((id) => localStorage.setItem("payday.payrollNames", JSON.stringify({ [id]: "Lakeside Café" })), opts.usdmPayroll);
+  if (opts.pdusdPayroll) await page.addInitScript((id) => localStorage.setItem("payday.payrollNames", JSON.stringify({ [id]: "Lakeside Café" })), opts.pdusdPayroll);
   await page.goto("/");
   await page.getByRole("button", { name: "Test wallet" }).click();
   return { ledger, signs: () => signs };
@@ -93,7 +92,7 @@ test("Demo A: a refused import holds Create; then 5 listed before signing, 5 on 
   await form(page).getByRole("textbox", { name: /^Team name/ }).fill("Demo A");
 
   // tUSDM picked, the file has a pdUSD row: refused, and the message says why in money terms.
-  await money(page, /USDM, on Preprod/).click();
+  await money(page, /US dollars \(tUSDM\)/).click();
   const box = await importFile(page);
   await expect(box.locator(".notice-error")).toContainText('Row 5 (Kai Brooks): "8 pdUSD" is in pdUSD, but this payroll pays in tUSDM.');
 
@@ -136,8 +135,9 @@ test("switching money after an import: the row that named pdUSD stops Create", a
   const { ledger, signs } = await signedIn(page);
   await expect(form(page).getByTestId("approver-preview")).toBeVisible({ timeout: 15_000 });
   await form(page).getByRole("textbox", { name: /^Team name/ }).fill("Demo A");
+  await money(page, /pdUSD, PayDay demo dollar/).click(); // the file has a pdUSD row
   await importFile(page);
-  await money(page, /USDM, on Preprod/).click();
+  await money(page, /US dollars \(tUSDM\)/).click();
   await form(page).getByRole("button", { name: "Create payroll" }).click();
   await expect(form(page).locator(".person-row").nth(3)).toContainText("Your spreadsheet gave this amount in pdUSD; this payroll pays in tUSDM.");
   await expect(form(page).getByTestId("will-add")).toContainText("Fix the team members above");
@@ -147,13 +147,13 @@ test("switching money after an import: the row that named pdUSD stops Create", a
   expect(errors).toEqual([]);
 });
 
-test("New payroll starts at pdUSD, whatever the open payroll pays in; an empty form says nobody will be added", async ({ page }) => {
+test("New payroll starts at tUSDM, whatever the open payroll pays in; an empty form says nobody will be added", async ({ page }) => {
   test.setTimeout(60_000);
   const { errors } = collectErrors(page);
-  await signedIn(page, { usdmPayroll: record.pot.policyId + "0f".repeat(32) });
-  await expect(page.getByTestId("tile-balance")).toContainText("Balance (tUSDM)", { timeout: 15_000 });
+  await signedIn(page, { pdusdPayroll: record.pot.policyId + "0f".repeat(32) });
+  await expect(page.getByTestId("tile-balance")).toContainText("Balance (pdUSD)", { timeout: 15_000 });
   await page.getByTestId("new-payroll").click();
-  await expect(money(page, /pdUSD, PayDay demo dollar/).locator("input")).toBeChecked();
+  await expect(money(page, /US dollars \(tUSDM\)/).locator("input")).toBeChecked();
   await expect(form(page).getByTestId("will-add")).toContainText("No team members will be added now.");
   expect(errors).toEqual([]);
 });
@@ -168,6 +168,7 @@ test("the set-up notice stays as it was after adding someone else", async ({ pag
   await signedIn(page);
   await expect(form(page).getByTestId("approver-preview")).toBeVisible({ timeout: 15_000 });
   await form(page).getByRole("textbox", { name: /^Team name/ }).fill("Demo A");
+  await money(page, /pdUSD, PayDay demo dollar/).click(); // the file has a pdUSD row
   await importFile(page);
   await form(page).getByRole("button", { name: "Create payroll" }).click();
   const created = page.getByTestId("created-notice");

@@ -64,10 +64,11 @@ export function decide(w: Watch, r: Reading): Verdict {
 export async function watchUntilDecided(
   w: Watch,
   read: (w: Watch) => Promise<Reading>,
-  { everyMs = 10_000, giveUpMs = GIVE_UP_MS, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), now = Date.now } = {},
+  { everyMs = 10_000, giveUpMs = GIVE_UP_MS, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), now = Date.now, stopped = (): boolean => false } = {},
 ): Promise<Exclude<Verdict, "wait"> | "stillUnknown"> {
   let goneReads = 0;
   for (;;) {
+    if (stopped()) return "stillUnknown"; // settled elsewhere: nobody waits for this answer
     let v: Verdict = "wait";
     try {
       v = decide(w, await read(w));
@@ -83,23 +84,60 @@ export async function watchUntilDecided(
 }
 
 // ---- persistence (this browser, every tab) ----
-export const WATCH_KEY = "payday.unclearTx";
+/** Every payment noted in this browser: a list, one note per payment. */
+export const WATCH_KEY = "payday.unclearTxs";
+/** Until 12-25: one bare note for all tabs. A tab from before then may still write it, so it is read, and never written. */
+export const OLD_WATCH_KEY = "payday.unclearTx";
 
-export function saveWatch(w: Watch, store: Storage = localStorage) {
-  store.setItem(WATCH_KEY, JSON.stringify(w));
-}
+const isWatch = (w: unknown): w is Watch => {
+  const x = w as Watch | null;
+  return !!x && typeof x.txHash === "string" && /^[0-9a-f]{64}$/.test(x.txHash) && typeof x.since === "number";
+};
 
-export function loadWatch(store: Storage = localStorage): Watch | null {
+/** The notes in one stored value (either key's). */
+export function notesIn(text: string | null | undefined): Watch[] {
   try {
-    const w = JSON.parse(store.getItem(WATCH_KEY) ?? "null") as Watch | null;
-    return w && typeof w.txHash === "string" && /^[0-9a-f]{64}$/.test(w.txHash) && typeof w.since === "number" ? w : null;
+    const v = JSON.parse(text ?? "null") as unknown;
+    return (Array.isArray(v) ? v : [v]).filter(isWatch);
   } catch {
-    return null;
+    return [];
   }
 }
 
-export function clearWatch(store: Storage = localStorage) {
-  store.removeItem(WATCH_KEY);
+const read = (key: string, store: Storage): Watch[] => {
+  try {
+    return notesIn(store.getItem(key));
+  } catch {
+    return []; // storage is off
+  }
+};
+
+export function loadWatches(store: Storage = localStorage): Watch[] {
+  const list = read(WATCH_KEY, store);
+  return [...read(OLD_WATCH_KEY, store).filter((w) => !list.some((x) => x.txHash === w.txHash)), ...list];
+}
+
+/** The newest note, or null. */
+export const loadWatch = (store: Storage = localStorage): Watch | null => loadWatches(store).at(-1) ?? null;
+
+function write(list: Watch[], store: Storage) {
+  try {
+    if (list.length === 0) store.removeItem(WATCH_KEY);
+    else store.setItem(WATCH_KEY, JSON.stringify(list));
+  } catch {
+    /* storage is full or off: this tab still knows, only a reload or another tab won't */
+  }
+}
+
+export function saveWatch(w: Watch, store: Storage = localStorage) {
+  write([...read(WATCH_KEY, store).filter((x) => x.txHash !== w.txHash), w], store);
+}
+
+/** This payment is settled: drop its note, and only its. */
+export function clearWatch(txHash: string, store: Storage = localStorage) {
+  const list = read(WATCH_KEY, store);
+  if (list.some((x) => x.txHash === txHash)) write(list.filter((x) => x.txHash !== txHash), store);
+  if (read(OLD_WATCH_KEY, store).some((x) => x.txHash === txHash)) store.removeItem(OLD_WATCH_KEY);
 }
 
 /** An input as Mesh 2's BuiltTx lists it: the output it spends, flat, with its value by unit. */

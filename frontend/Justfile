@@ -52,5 +52,10 @@ test-teams: _install
     @npx playwright install --only-shell chromium >/dev/null
     @BOT_REQUIRE_DEVNET=1 npx playwright test -c playwright.devnet.config.ts bot-teams
 
+# "Take money out" on a local devnet: 25 runs (right, wrong person, too much, at once, closed tab, network gone).
+test-takeout: _install
+    @npx playwright install --only-shell chromium >/dev/null
+    @BOT_REQUIRE_DEVNET=1 PAYDAY_TAKE_OUT=on npx playwright test -c playwright.devnet.config.ts bot-takeout
+
 clean:
     @rm -rf node_modules dist

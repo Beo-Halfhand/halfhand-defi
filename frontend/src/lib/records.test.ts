@@ -83,6 +83,8 @@ describe("activity.classify: what a payroll transaction did", () => {
     expect(classify(side([payee("zz")], 0n), side([], 0n), names)[0]).toMatchObject({ kind: "change", label: "Removed a team member" });
     expect(classify(null, side([], 0n), names)[0]).toMatchObject({ kind: "change", label: "Set up payroll" });
     expect(classify(side([], $(50)), side([], $(20)), names)[0]).toMatchObject({ kind: "change", label: "Moved money out", amount: $(30) });
+    expect(classify(side([], $(50)), side([], $(20)), names, ["a1"])[0]).toMatchObject({ kind: "change", label: "Moved money out to Alex Rivera", amount: $(30) });
+    expect(classify(side([], $(50)), side([], $(20)), names, ["addr_test1qzzzzzzzzzzzzzzzzwxyz"])[0]).toMatchObject({ label: "Moved money out to addr_test1…wxyz" });
   });
 });
 

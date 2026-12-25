@@ -12,7 +12,7 @@ const LEDGER_REASONS: [RegExp, string][] = [
   [/InsufficientCollateral|NoCollateralInputs|CollateralContainsNonADA|IncorrectTotalCollateralField/, "your wallet's safety deposit (collateral) wasn't enough"],
   [/OutsideValidityIntervalUTxO/, "it was signed too late: its time window had closed"],
   [/MissingVKeyWitnessesUTXOW|MissingRequiredSigners/, "a required signature was missing"],
-  [/OutputTooSmallUTxO|BabbageOutputTooSmallUTxO/, "one of its payments carried too little ADA"],
+  [/OutputTooSmallUTxO|BabbageOutputTooSmallUTxO/, "one of its payments carried too little tADA"],
   [/PPViewHashesDontMatch/, "its script data didn't match the network's current settings"],
   [/MaxTxSizeUTxO/, "the transaction was too large"],
   [/ExUnitsTooBigUTxO/, "PayDay's contract needed more computing than the network allows"],
@@ -104,8 +104,8 @@ function notEnough(err: unknown): string {
   const missing = units(d.missing);
   const available = units(d.available);
   if (d.unit === "lovelace") {
-    const more = missing === null ? "" : ` About ${(Math.ceil(Number(missing) / 100_000) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 })} ADA more is needed.`;
-    return `Your wallet doesn't have enough ADA for this: every transaction pays a small network fee in ADA, and some ADA travels with each payment.${more} Nothing was sent.`;
+    const more = missing === null ? "" : ` About ${(Math.ceil(Number(missing) / 100_000) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 })} tADA more is needed.`;
+    return `Your wallet doesn't have enough tADA for this: every transaction pays a small network fee in tADA, and some tADA travels with each payment.${more} Nothing was sent.`;
   }
   const t = d.unit ? TOKENS.find((k) => k.dollars && k.unit === d.unit) : undefined;
   if (t) {
@@ -122,7 +122,7 @@ export function plainError(err: unknown): string {
   const code = (err as { code?: unknown })?.code;
   if (typeof code === "string" && UNCLEAR[code]) return UNCLEAR[code];
   if (code === "SCRIPT_FAILED") return SCRIPT_FAILED_TEXT;
-  if (code === "WALLET_BEHIND") return String((err as Error).message);
+  if (code === "WALLET_BEHIND" || code === "TAKE_OUT") return String((err as Error).message);
   if (code === "INSUFFICIENT_FUNDS") return notEnough(err);
   const e = err as { code?: number; info?: string; message?: string; status?: number; response?: { status?: number; data?: unknown } };
   const text = String(e?.info ?? e?.message ?? (typeof err === "string" ? err : "")).trim();
@@ -148,7 +148,7 @@ export function plainError(err: unknown): string {
   if (/failed to fetch|networkerror|network error|econn|timeout/.test(lower))
     return "Couldn't reach the network. Check your internet connection and try again.";
   if (/collateral/.test(lower))
-    return "Your wallet needs a small safety deposit turned on (about 5 ADA). Look for \"collateral\" in your wallet's settings.";
+    return "Your wallet needs a small safety deposit turned on (about 5 tADA). Look for \"collateral\" in your wallet's settings.";
 
   return text ? `Something went wrong: ${text}` : "Something went wrong. Try again.";
 }

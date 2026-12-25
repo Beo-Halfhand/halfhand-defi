@@ -55,6 +55,11 @@ the attack failing. Full rules: [`spec/payday.md`](spec/payday.md).
   a payee (pay stops from now on), withdraw anything not yet earned, or add a
   payee whose future pay competes with others' future pay. The app should
   alert payees when the payroll changes (not built yet).
+- **The contract doesn't say where withdrawn money goes.** It checks who signs
+  and what must stay, not the destination. The app only ever sends it to the
+  wallet that signs, and checks the finished transaction before the wallet is
+  asked (`strayOutput` in `frontend/src/lib/takeOut.ts`). Someone using the
+  library or their own code can send it anywhere.
 - **Pushed pay goes where the payee said.** A team push pays the payee's
   address exactly. If that address is a script that needs a particular datum,
   or a key the payee has lost, the money still leaves the pot and counts as

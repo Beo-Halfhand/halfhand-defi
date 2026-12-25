@@ -73,7 +73,7 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
   // Header: the connected address (short) and the chain's balance.
   const short = `${me.slice(0, 12)}…${me.slice(-4)}`;
   await expect(page.getByTestId("header-address")).toHaveText(short);
-  await expect(page.getByTestId("wallet-balance")).toContainText("105 ADA");
+  await expect(page.getByTestId("wallet-balance")).toContainText("105 tADA");
 
   await page.getByRole("tab", { name: "My pay" }).click();
   const claim = page.getByRole("button", { name: "Collect my pay" });
@@ -97,7 +97,7 @@ test("after a claim: confirming on chain, Claim off, then My pay, the payroll an
   const lovelace = ledger.at(me).reduce((s, u) => s + BigInt(u.amount.find((a) => a.unit === "lovelace")!.quantity), 0n);
   expect(lovelace).toBeLessThan(105_000_000n);
   const ada = (Number(lovelace) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 6 });
-  await expect(page.getByTestId("wallet-balance")).toContainText(`${ada} ADA`);
+  await expect(page.getByTestId("wallet-balance")).toContainText(`${ada} tADA`);
   await expect(page.getByTestId("wallet-balance")).toContainText("$100.00");
 
   // The payroll card: $100 paid so far; the balance less the pay and PayDay's 0.5% fee.

@@ -70,7 +70,7 @@ describe("a good file", () => {
   it("takes the ticker after an amount when it's the payroll's own money", () => {
     expect(rowsOf(csv(HEADER, line(1, { amount: "1200 pdUSD" })))[0].amount).toBe("1200");
     expect(rowsOf(csv(HEADER, line(1, { amount: "250 ADA" })), [], ADA)[0].amount).toBe("250");
-    expect(errorsOf(csv(HEADER, line(1, { amount: "250 ADA" })), [], USD)[0]).toBe('Row 2 (Person 1): "250 ADA" is in ADA, but this payroll pays in pdUSD. Pick ADA under "Pay people in", or change the row.');
+    expect(errorsOf(csv(HEADER, line(1, { amount: "250 ADA" })), [], USD)[0]).toBe('Row 2 (Person 1): "250 ADA" is in tADA, but this payroll pays in pdUSD. Pick tADA under "Pay people in", or change the row.');
   });
 });
 

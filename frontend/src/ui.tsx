@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { plainError } from "./lib/errors";
 import { short, txUrl } from "./lib/format";
+import { settledOutcome, stillOpen } from "./lib/send";
 import { endWork, startWork, useSync } from "./lib/sync";
 
 export function Notice({ tone, children }: { tone: "error" | "info" | "ok" | "warn"; children: ReactNode }) {
@@ -93,12 +94,32 @@ export function Details({ rows, txHash }: { rows: [string, string][]; txHash?: s
   );
 }
 
-/** Run an async action with a busy flag and a plain-words result line. */
-export function useAction(doneText = "Done.") {
-  const { pending, unsure, working } = useSync();
+/**
+ * Run an async action with a busy flag and a plain-words result line.
+ *
+ * `on`: what the card is about (a payroll's id). A message shows only while
+ * the card is about the same thing as when the button was pressed.
+ *
+ * An unclear answer ("it may still go through, the buttons stay off") is taken
+ * away once the chain has settled that payment: the buttons are on again by
+ * then. Unless it surely didn't go through, `sent` is called too: the card
+ * empties its form, so one more press can't send the same thing twice.
+ */
+export function useAction(doneText = "Done.", { on = "", sent }: { on?: string; sent?: () => void } = {}) {
+  const { pending, unsure, working, version } = useSync();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tx, setTx] = useState<string | null>(null);
+  const [pressedOn, setPressedOn] = useState(on);
+  const [open, setOpen] = useState<string | null>(null);
+  // Before the screen is drawn again: the button is never on next to the old form.
+  useLayoutEffect(() => {
+    const outcome = open === null ? undefined : settledOutcome(open);
+    if (outcome === undefined) return;
+    setOpen(null);
+    setError(null);
+    if (outcome !== "gone" && outcome !== "scriptFailed" && pressedOn === on) sent?.();
+  }, [open, version]);
   // What the success line says is fixed when the action starts: the screen re-reads the chain
   // before it shows, and the row it came from may have changed (after Stop pay
   // the row has an end date, and a label picked from it would read "Removed.").
@@ -109,12 +130,15 @@ export function useAction(doneText = "Done.") {
     setBusy(true);
     setError(null);
     setTx(null);
+    setOpen(null);
+    setPressedOn(on);
     setDone(text);
     try {
       const hash = await fn();
       if (hash) setTx(hash);
     } catch (e) {
       setError(plainError(e));
+      setOpen(stillOpen(e));
     } finally {
       endWork();
       setBusy(false);
@@ -122,7 +146,7 @@ export function useAction(doneText = "Done.") {
   }
   // This action's own transaction is confirming: show the moving bar right here, by the button pressed (the top of the page may be out of view).
   const mine = busy && pending !== null;
-  const result = (
+  const result = pressedOn === on && (
     <>
       {mine && (
         <Notice tone={unsure ? "warn" : "info"}>
@@ -147,7 +171,7 @@ export function useAction(doneText = "Done.") {
   const blocked = busy || pending !== null || working;
   const waiting = unsure ? "Checking the network…" : "Confirming on chain…";
   const label = (idle: string) => (busy ? (pending ? waiting : "Check your wallet…") : pending ? waiting : idle);
-  return { busy, blocked, label, run, result, hasResult: mine || error !== null || tx !== null };
+  return { busy, blocked, label, run, result, hasResult: pressedOn === on && (mine || error !== null || tx !== null) };
 }
 
 /** Wallets keep a site tied to the account that approved it. Said for any wallet (hand test 12-12: it named Lace while signed in with 1AM). */

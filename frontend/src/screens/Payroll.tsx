@@ -16,7 +16,9 @@ import { displayName, rememberName, shortAddress } from "../lib/people";
 import { balanceLine, checklist, planPeople, coversDays, fundingPicks, needAt, needToCollectAt, owedWithFee, paydaysOf, todos, upcoming, type PlanPerson, type Todo } from "../lib/plan";
 import { fundBlocked, keyOf, NOT_MINE_LABEL } from "../lib/payrolls";
 import { cadence, dayLabel, dayStart, FREQUENCIES, nextPayday, periodMs, today, type Frequency } from "../lib/schedule";
+import { takeOutOn } from "../lib/takeOut";
 import { ImportPeople, PendingImport, useImport } from "./ImportPeople";
+import { TakeOut } from "./TakeOut";
 import { currencyOf } from "../PayrollBar";
 import { refreshAll } from "../lib/sync";
 import { coinName, dollarTag, money, moneyUp, parseMoney, plainUnitsUp, TOKENS, tokenById, type Token } from "../lib/tokens";
@@ -68,7 +70,7 @@ function HowItWorks() {
         <li><strong>Your wallet is your sign-in.</strong> No email or password: your wallet (we've tested Lace and 1AM) asks you before anything is sent.</li>
         <li><strong>The money stays in your payroll balance, not with PayDay.</strong> It sits on Cardano, and only your approvers can add or stop people and move unearned money out.</li>
         <li><strong>Team members collect their own pay</strong> from their wallet, any time after payday. They can only collect pay they've earned.</li>
-        <li><strong>What it costs: PayDay's fee is 0.5%</strong> of each payment, from the payroll balance. Each action also has a small network fee in ADA, paid by the wallet that signs it.</li>
+        <li><strong>What it costs: PayDay's fee is 0.5%</strong> of each payment, from the payroll balance. Each action also has a small network fee in tADA, paid by the wallet that signs it.</li>
         <li><strong>Every payment is public on chain,</strong> with its own receipt anyone can check. Export it all for your books from Payment history.</li>
         <li><strong>Mistakes can't be undone on chain,</strong> so PayDay shows you who, how much and where before you sign. Check new wallet addresses with the person.</li>
       </ol>
@@ -188,9 +190,10 @@ function WillAdd({ rows, people, peopleOk, waiting, token }: { rows: Row[]; peop
   );
 }
 
-function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreated: (payrollId: string, people: number) => void; onCancel?: () => void }) {
+/** `onSent`: an unclear one went through after all, or may have: leave this form, so Create can't make a second payroll. */
+function SetUp({ conn, onCreated, onCancel, onSent }: { conn: Connected | null; onCreated: (payrollId: string, people: number) => void; onCancel?: () => void; onSent: () => void }) {
   const [name, setName] = useState("");
-  // Each new form starts at the default money (pdUSD), never the open payroll's (Demo A, 12-11).
+  // Each new form starts at the default money (the first in TOKENS: tUSDM), never the open payroll's (Demo A, 12-11).
   const [token, setToken] = useState<Token>(TOKENS[0]);
   // Prefilled with you: you sign the setup, so you're an approver.
   const [approvers, setApprovers] = useState(conn?.address ?? "");
@@ -203,7 +206,7 @@ function SetUp({ conn, onCreated, onCancel }: { conn: Connected | null; onCreate
   // so do rows pasted but not imported (hand test 12-12: they were dropped without a word).
   const imp = useImport({ rows, token, onImport: (next) => setRows(next) });
   const importRefused = imp.refused;
-  const { blocked, label, run, result } = useAction("Payroll created.");
+  const { blocked, label, run, result } = useAction("Payroll created.", { sent: onSent });
   let meKey: string | null = null;
   try {
     meKey = conn ? keyOf(conn.address) : null;
@@ -492,7 +495,7 @@ function MemberRow({ p, payroll, conn, fee, now, onChange, open, onToggle }: {
   open: boolean;
   onToggle: () => void;
 }) {
-  const { blocked, label, run, result, hasResult } = useAction();
+  const { blocked, label, run, result, hasResult } = useAction("Done.", { on: payroll.id });
   const stopped = p.end !== undefined;
   const removable = stopped && p.end! <= now - 30_000 && p.owed === 0n;
   const status = statusOf(p, payroll, fee, now);
@@ -586,7 +589,7 @@ function MemberRow({ p, payroll, conn, fee, now, onChange, open, onToggle }: {
               <div className="manage-actions">
                 {!stopped && (
                   <div className="manage-action">
-                    <button type="button" className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll.id, p.index, payroll.approvalsNeeded), `Pay stopped for ${who}. They can still collect pay for the periods they completed, if the balance covers it.`)}>
+                    <button type="button" className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.stopPay(w, payroll, p), `Pay stopped for ${who}. They can still collect pay for the periods they completed, if the balance covers it.`)}>
                       {label("Stop pay")}
                     </button>
                     <span className="muted small">Ends {first === "them" ? "their" : `${first}'s`} pay from today. They keep the pay periods they've completed and can still collect that pay if the balance covers it.</span>
@@ -594,7 +597,7 @@ function MemberRow({ p, payroll, conn, fee, now, onChange, open, onToggle }: {
                 )}
                 {removable && (
                   <div className="manage-action">
-                    <button type="button" className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll.id, p.index, payroll.approvalsNeeded), `Removed ${who} from the payroll.`)}>
+                    <button type="button" className="btn btn-small" disabled={blocked} onClick={() => act((w) => payday.removePerson(w, payroll, p), `Removed ${who} from the payroll.`)}>
                       {label("Remove")}
                     </button>
                     <span className="muted small">Takes {first === "them" ? "them" : first} off this payroll. They've collected everything they earned.</span>
@@ -654,10 +657,21 @@ function Approvers({ payroll, conn }: { payroll: Payroll; conn: Connected | null
   );
 }
 
+/** One key per person, not per place: when someone above is removed, a row keeps its open panel and its message. */
+function rowKeys(people: Person[]): string[] {
+  const seen = new Map<string, number>();
+  return people.map((p) => {
+    const who = `${p.address}|${p.amount}|${p.periodMs}|${p.start}`;
+    seen.set(who, (seen.get(who) ?? 0) + 1);
+    return `${who}|${seen.get(who)}`;
+  });
+}
+
 function Members({ payroll, conn, fee, now, onChange }: { payroll: Payroll; conn: Connected | null; fee: Fee; now: number; onChange: () => void }) {
   // One Manage panel open at a time; another payroll starts with none open.
   const [openKey, setOpenKey] = useState<string | null>(null);
   useEffect(() => setOpenKey(null), [payroll.id]);
+  const keys = rowKeys(payroll.people);
   return (
     <section className="card" aria-label="Team members">
       <div className="card-head">
@@ -684,17 +698,17 @@ function Members({ payroll, conn, fee, now, onChange }: { payroll: Payroll; conn
             </tr>
           </thead>
           <tbody>
-            {payroll.people.map((p) => (
+            {payroll.people.map((p, i) => (
               <MemberRow
-                key={p.address + p.index}
+                key={keys[i]}
                 p={p}
                 payroll={payroll}
                 conn={conn}
                 fee={fee}
                 now={now}
                 onChange={onChange}
-                open={openKey === p.address + p.index}
-                onToggle={() => setOpenKey((k) => (k === p.address + p.index ? null : p.address + p.index))}
+                open={openKey === keys[i]}
+                onToggle={() => setOpenKey((k) => (k === keys[i] ? null : keys[i]))}
               />
             ))}
           </tbody>
@@ -726,7 +740,15 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
   const [freq, setFreq] = useState<Frequency>("weekly");
   const [start, setStart] = useState(today);
   const [touched, setTouched] = useState(false);
-  const { blocked, label, run, result } = useAction("Added.");
+  // How often and the start day stay: the next person is often paid the same way.
+  const clearForm = () => {
+    setName("");
+    setAddress("");
+    setAmount("");
+    setTouched(false);
+  };
+  useEffect(clearForm, [payroll?.id]);
+  const { blocked, label, run, result } = useAction("Added.", { on: payroll?.id, sent: clearForm });
 
   const value = parseMoney(amount, token);
   const startMs = start ? dayStart(start) : NaN;
@@ -764,6 +786,7 @@ function AddMember({ conn, token, payroll, fee, onChange }: { conn: Connected | 
             if (!payroll) throw new Error("Set up your payroll first.");
             rememberName(address.trim(), name);
             const hash = await payday.addPerson(conn.wallet, payroll.id, { address: address.trim(), amount: value!, periodMs: ms, start: startMs, approvalsNeeded: payroll.approvalsNeeded, token: payroll.token });
+            clearForm();
             onChange();
             return hash;
           });
@@ -815,8 +838,15 @@ function AddFunds({ conn, payroll, token, fee, onChange, startNew }: { conn: Con
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  useEffect(() => setConfirmed(false), [payroll?.id]);
-  const { blocked: sending, label, run, result } = useAction("Funds added.");
+  const clearForm = () => {
+    setAmount("");
+    setTouched(false);
+  };
+  useEffect(() => {
+    setConfirmed(false);
+    clearForm();
+  }, [payroll?.id]);
+  const { blocked: sending, label, run, result } = useAction("Funds added.", { on: payroll?.id, sent: clearForm });
   const value = parseMoney(amount, token);
   const err = value ? null : "Enter an amount, like 1,000.";
   const blocked = payroll ? fundBlocked(payroll, confirmed) : null;
@@ -876,6 +906,7 @@ function AddFunds({ conn, payroll, token, fee, onChange, startNew }: { conn: Con
             if (!conn) throw new Error(needWallet);
             if (!payroll) throw new Error("Set up your payroll first.");
             const hash = await payday.fund(conn.wallet, payroll, value!, confirmed);
+            clearForm();
             onChange();
             return hash;
           });
@@ -1010,6 +1041,8 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
   /** PayDay's fee as the app read it (App reads it once; the payroll cards use it too). */
   feeRead?: { bps: number | null; failed: boolean };
 }) {
+  // Another number is another, empty Set up form.
+  const [formNo, setFormNo] = useState(0);
   // The payroll this screen just set up, and how many people were signed for: its notice counts them on chain.
   // `onChain`/`names`: what the first read that found it held, kept from then on.
   const [created, setCreated] = useState<{ id: string; people: number; onChain?: number; names?: string } | null>(null);
@@ -1047,9 +1080,13 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
         <div hidden={holdSetUp}>
           <SetUp
             // A fresh form each time New payroll is pressed.
-            key={creating ? "new" : "first"}
+            key={`${creating ? "new" : "first"}${formNo}`}
             conn={conn}
             onCancel={runsOne ? () => setCreating(false) : undefined}
+            onSent={() => {
+              setCreating(false);
+              setFormNo((n) => n + 1);
+            }}
             onCreated={(id, people) => {
               setCreated({ id, people });
               setOpenId(id);
@@ -1079,7 +1116,10 @@ export default function PayrollScreen({ conn, list, openId, setOpenId, creating,
       {payroll && (
         <div className="grid-2">
           <AddMember conn={conn} token={payroll.token} payroll={payroll} fee={fee} onChange={reload} />
-          <AddFunds conn={conn} payroll={payroll} token={payroll.token} fee={fee} onChange={reload} startNew={canCreate ? startNew : undefined} />
+          <div className="stack">
+            <AddFunds conn={conn} payroll={payroll} token={payroll.token} fee={fee} onChange={reload} startNew={canCreate ? startNew : undefined} />
+            {takeOutOn && <TakeOut conn={conn} payroll={payroll} feeBps={fee.known ? fee.bps : null} feeFailed={fee.failed} onChange={reload} />}
+          </div>
         </div>
       )}
       <TestDollars conn={conn} onGot={reload} />

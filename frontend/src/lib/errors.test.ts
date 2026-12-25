@@ -137,7 +137,7 @@ describe("not enough in the wallet (not Mesh's raw 'are missing' error)", () => 
   it("ADA: plain words, roughly how much more", () => {
     const t = plainError(short("lovelace", 3_210_000n, 2_000_000n));
     expect(t).toBe(
-      "Your wallet doesn't have enough ADA for this: every transaction pays a small network fee in ADA, and some ADA travels with each payment. About 3.3 ADA more is needed. Nothing was sent.",
+      "Your wallet doesn't have enough tADA for this: every transaction pays a small network fee in tADA, and some tADA travels with each payment. About 3.3 tADA more is needed. Nothing was sent.",
     );
   });
   it("another currency: no raw unit ids or base units", () => {

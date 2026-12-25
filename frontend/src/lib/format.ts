@@ -9,7 +9,7 @@ export function ada(lovelace: bigint | number | string): string {
   const l = BigInt(lovelace);
   const whole = l / 1_000_000n;
   const frac = (l % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
-  return `${whole.toLocaleString("en-US")}${frac ? "." + frac : ""} ADA`;
+  return `${whole.toLocaleString("en-US")}${frac ? "." + frac : ""} tADA`;
 }
 
 /** Parse "12.5" ADA into lovelace. Returns null when the text isn't a positive amount. */

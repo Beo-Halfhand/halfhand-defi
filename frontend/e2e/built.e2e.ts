@@ -75,7 +75,7 @@ test("a wallet signs in: its address in the header, its chain balance, setup pre
   await expect(chip).toHaveText(/^addr_test1v.…[a-z0-9]{4}$/);
   const full = (await chip.getAttribute("title"))!;
   expect(full.startsWith("addr_test1v")).toBe(true);
-  await expect(page.getByTestId("wallet-balance")).toContainText("1,000 ADA");
+  await expect(page.getByTestId("wallet-balance")).toContainText("1,000 tADA");
   // Wallet-neutral: the help names no one wallet (hand test 12-12, signed in with 1AM).
   const help = page.locator(".help").first();
   await expect(help).toHaveText("Help: to switch accounts, remove this site from your wallet's connected sites, then connect again and pick the other account.");
