@@ -43,6 +43,8 @@ const codeOf = (e: unknown) => (e as { code?: unknown })?.code;
  * turns the buttons on while another is open.
  */
 const open = new Map<string, "sending" | "watching">();
+/** Of those, the ones this tab sent and got no clear answer for: it told somebody "it may still go through", so it has to say how that ended. */
+const unanswered = new Set<string>();
 
 function hold(txHash: string, as: "sending" | "watching") {
   settledAs.delete(txHash);
@@ -52,6 +54,7 @@ function hold(txHash: string, as: "sending" | "watching") {
 
 function release(txHash: string, outcome: Outcome | null = null, followUp = false) {
   if (!open.delete(txHash)) return;
+  unanswered.delete(txHash);
   settledAs.set(txHash, outcome);
   refreshAll(outcome, { followUp });
   const next = [...open].at(-1);
@@ -85,6 +88,7 @@ export async function sendAndConfirm(built: Sendable, potId: string | null, look
   };
   if (opts?.remember) saveWatch(watch());
   const unclear = (e: unknown): never => {
+    unanswered.add(built.txHash);
     void watchUnclear(watch(), look, opts?.watchOpts);
     throw Object.assign(typeof e === "object" && e !== null ? e : new Error(String(e)), { openTx: built.txHash });
   };
@@ -121,7 +125,9 @@ export function resumeUnclear(look: ChainLook, opts?: Parameters<typeof watchUnt
 /**
  * Another tab noted or settled a payment: follow it here. This tab reads the
  * chain for it too, so it finds out even if the tab that sent it is closed. A
- * note taken out of the list was settled there: this tab stops waiting for it.
+ * note taken out of the list was settled there: this tab stops waiting for it,
+ * unless it sent that payment itself and never heard back. The note doesn't say
+ * how it ended, so then this tab keeps reading until it can say so.
  * Anything else that makes a note disappear (site data cleared, storage that
  * never took it) says nothing about the payment: this tab keeps reading.
  */
@@ -131,7 +137,7 @@ export function followOtherTabs(look: ChainLook, opts?: Parameters<typeof watchU
     const left = notesIn(e.newValue);
     // The old key held one note for all tabs: a new one there replaces the last without settling it.
     const tookOut = e.key === WATCH_KEY || left.length === 0 ? notesIn(e.oldValue).filter((w) => !left.some((x) => x.txHash === w.txHash)) : [];
-    for (const { txHash } of tookOut) if (open.get(txHash) === "watching") release(txHash, null, true);
+    for (const { txHash } of tookOut) if (open.get(txHash) === "watching" && !unanswered.has(txHash)) release(txHash, null, true);
     for (const w of loadWatches()) if (!open.has(w.txHash)) void watchUnclear(w, look, opts);
   };
   window.addEventListener("storage", onStorage);
@@ -141,5 +147,6 @@ export function followOtherTabs(look: ChainLook, opts?: Parameters<typeof watchU
 /** Tests only: a fresh page. */
 export const forgetOpenSends = () => {
   open.clear();
+  unanswered.clear();
   settledAs.clear();
 };

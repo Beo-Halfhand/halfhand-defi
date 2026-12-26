@@ -273,6 +273,22 @@ describe("several tabs", () => {
     expect(syncState().pending).toBeNull();
   });
 
+  for (const [ended, how] of [["landed", { tx: "valid" }], ["gone", { potAt: `${"0b".repeat(32)}#0` }]] as const)
+    it(`this tab's answer got lost and the other tab settles it first: this one still finds out it's "${ended}"`, async () => {
+      const { look, state } = chain();
+      followOtherTabs(look, opts.watchOpts);
+      await sendAndConfirm(built({ submit: async () => Promise.reject(planError("SUBMIT_FAILED")) }).b, POT, look, opts).catch(() => undefined);
+      fire();
+      clearWatch(TX);
+      fire();
+      expect(syncState()).toMatchObject({ pending: TX, unsure: true }); // still off: it hasn't seen how it ended
+      state.answer = { ...state.answer, ...how };
+      await vi.waitFor(() => expect(syncState().pending).toBeNull());
+      expect(syncState().outcome).toBe(ended);
+      expect(settledOutcome(TX)).toBe(ended);
+      expect(loadWatches()).toEqual([]);
+    });
+
   it("storage that refuses the note doesn't stop the payment or lock the tab", async () => {
     vi.stubGlobal("localStorage", { getItem: () => null, removeItem: () => undefined, setItem: () => { throw new Error("QuotaExceededError"); } });
     const { b, seen } = built();

@@ -12,7 +12,8 @@ import { aheadOfYou, approverShown, distinctNames, fundBlocked, NOT_MINE_LABEL, 
 import { nextPayday as nextPaydayOf } from "./schedule";
 import { followOtherTabs, resumeUnclear, sendAndConfirm, type ChainLook, type Sendable } from "./send";
 import type { Activity } from "./records";
-import { changedText, MOVED_TEXT, NOT_APPROVER_TEXT, plainRefusal, refusedAsMoved, SPENT_TEXT, STRAY_TEXT, strayOutput, tooMuchText, twoSignaturesText } from "./takeOut";
+import { changedText, MOVED_PERSON_TEXT, MOVED_TEXT, NOT_APPROVER_TEXT, plainRefusal, refusedAsMoved, SPENT_TEXT, STRAY_TEXT, strayOutput, tooMuchText, twoSignaturesText } from "./takeOut";
+import { followUpReads } from "./sync";
 import { assertDecimals } from "./tokenCheck";
 import { tokenByUnit, type Token } from "./tokens";
 import { potRefOf } from "./watch";
@@ -255,21 +256,31 @@ function oneApproverOnly(needed: number) {
  * everyone after it up one. So the payroll is read again and the person looked
  * up by what doesn't change while they're on it; like Collect, the press then
  * reaches them wherever they are now, or nobody. Two entries that are alike in
- * all of it can only be told apart by place: then the payroll must be exactly
- * the one on the page. The finished transaction must spend the payroll that
- * was looked at (the build reads it once more).
+ * all of it, on the page or on the chain, can only be told apart by place: then
+ * the payroll must be exactly the one on the page (if one of the two is gone
+ * since, the one left isn't necessarily the one pressed). The finished
+ * transaction must spend the payroll that was looked at (the build reads it
+ * once more).
  */
 async function changePerson(w: BrowserWallet, payroll: Payroll, p: Person, build: (c: PaydayContract, index: number) => Promise<Sendable>): Promise<string> {
   const changed = () => plainRefusal("This payroll changed while you were looking. Nothing was sent. Reload the page, then try again.");
   oneApproverOnly(payroll.approvalsNeeded);
   await sameAccount(w);
   const pot = await contractFor(w).pot(payroll.id);
-  const spots = pot.datum.payees.flatMap((x, i) => (x.address === p.address && x.amount === p.amount && x.period === p.periodMs && x.start === p.start ? [i] : []));
+  const alike = (people: Person[]) => people.filter((x) => x.address === p.address && x.amount === p.amount && x.periodMs === p.periodMs && x.start === p.start);
+  const spots = alike(toPayroll(pot, payroll.mine).people);
   if (spots.length === 0) throw plainRefusal(`${p.name?.trim() || "This person"} isn't on this payroll any more. Nothing was sent. Reload the page to see the team.`);
-  if (spots.length > 1 && placeOf(pot) !== payroll.at) throw changed();
-  const built = await fromWallet(w, (c) => build(c, spots.length === 1 ? spots[0] : p.index));
+  if ((spots.length > 1 || alike(payroll.people).length > 1) && placeOf(pot) !== payroll.at) throw changed();
+  const built = await fromWallet(w, (c) => build(c, spots.length === 1 ? spots[0].index : p.index));
   if (potRefOf(built.inputs, payroll.id) !== placeOf(pot)) throw changed();
-  return signSendConfirm(built, payroll.id);
+  try {
+    return await signSendConfirm(built, payroll.id);
+  } catch (e) {
+    const why = refusedAsMoved(e, placeOf(pot));
+    if (!why) throw e;
+    followUpReads(); // the other one may not be in a block yet: the list next to this message catches up
+    throw plainRefusal(why === "payroll" ? MOVED_PERSON_TEXT : SPENT_TEXT);
+  }
 }
 
 // ---- example data (demo mode only; never mixed with real data) ----

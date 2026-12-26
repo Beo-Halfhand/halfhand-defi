@@ -141,6 +141,10 @@ export const changedText = (now: Pay) =>
 export const MOVED_TEXT =
   "Someone else used this payroll at the same moment: a team member collected, or another approver changed something. Your request was refused and moved nothing. Check the new balance, then try again.";
 
+/** The same for Stop pay and Remove: it's the team to look at, not the balance. */
+export const MOVED_PERSON_TEXT =
+  "Someone else used this payroll at the same moment: a team member collected, or another approver changed something. Your request was refused and changed nothing. Look at the team list, then try again.";
+
 export const SPENT_TEXT =
   "The network refused this: money it uses had just moved. That can be another tab, another approver, or a team member collecting. Look at the balance and Payment history before you try again.";
 

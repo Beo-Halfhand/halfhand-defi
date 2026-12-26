@@ -36,9 +36,8 @@ const built = (at = POT_AT.txHash) => ({ txHash: "cd".repeat(32), inputs: [{ ...
 type Args = Parameters<typeof payday.stopPay>;
 /** The page as drawn: `team` at the payroll's first place on chain; the button of row `index`. */
 const go = (team: Payee[], index: number, how: "stopPay" | "removePerson" = "stopPay") => {
-  const x = team[index];
-  const person = { index, address: x.address, name: x.address === SAM ? "Sam Chen" : null, amount: x.amount, periodMs: x.period, start: x.start } as Args[2];
-  return payday[how](wallet, { id: POT, approvalsNeeded: 1, at: `${POT_AT.txHash}#0` } as Args[1], person);
+  const people = team.map((x, i) => ({ index: i, address: x.address, name: x.address === SAM ? "Sam Chen" : null, amount: x.amount, periodMs: x.period, start: x.start })) as Args[1]["people"];
+  return payday[how](wallet, { id: POT, approvalsNeeded: 1, at: `${POT_AT.txHash}#0`, people } as Args[1], people[index]);
 };
 const LATER = "a7".repeat(32);
 
@@ -85,5 +84,32 @@ for (const [how, call] of [["stopPay", lib.cancelPayee], ["removePerson", lib.re
       lib.pot.mockResolvedValue(pot(twice.slice(1), LATER));
       await expect(go(twice, 1, how)).rejects.toThrow("This payroll changed while you were looking.");
       expect(call).not.toHaveBeenCalled();
+    });
+    it("twice on the page, and one of the two is gone since: refused on either row, the one left may be the right one", async () => {
+      const twice = [payee(PRIYA), payee(SAM), payee(SAM)];
+      lib.pot.mockResolvedValue(pot(twice.slice(0, 2), LATER));
+      call.mockResolvedValue(built(LATER));
+      for (const row of [1, 2]) await expect(go(twice, row, how)).rejects.toThrow("This payroll changed while you were looking.");
+      expect(call).not.toHaveBeenCalled();
+      // Somebody else who is on it once is still reached.
+      await expect(go(twice, 0, how)).rejects.toMatchObject({ code: "SIGNED" });
+      expect(call).toHaveBeenCalledWith(POT, 0);
+    });
+    it("listed twice with different pay isn't a double: each is still told apart", async () => {
+      const two = [payee(SAM), payee(SAM, 200n)];
+      lib.pot.mockResolvedValue(pot(two.slice(1), LATER));
+      call.mockResolvedValue(built(LATER));
+      await expect(go(two, 1, how)).rejects.toMatchObject({ code: "SIGNED" });
+      expect(call).toHaveBeenCalledWith(POT, 0);
+    });
+    it("another approver was first: says so; any other refusal stays as it is", async () => {
+      lib.pot.mockResolvedValue(pot(team));
+      const refused = (why: string) => call.mockResolvedValue({ ...built(), sign: async () => undefined, submit: async () => Promise.reject(Object.assign(new Error("refused"), { code: "REJECTED", cause: why })) });
+      refused(`BadInputsUTxO ${POT_AT.txHash}#0`);
+      await expect(go(team, 1, how)).rejects.toThrow("Someone else used this payroll at the same moment");
+      refused(`BadInputsUTxO ${"0e".repeat(32)}#0`);
+      await expect(go(team, 1, how)).rejects.toThrow("money it uses had just moved");
+      refused("FeeTooSmallUTxO");
+      await expect(go(team, 1, how)).rejects.toMatchObject({ code: "REJECTED" });
     });
   });
